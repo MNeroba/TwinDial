@@ -1,83 +1,148 @@
-<img src="Assets/TwinDial.png" width="104" alt="TwinDial">
+<p align="center">
+  <img src="Assets/Readme/banner.svg" width="100%" alt="TwinDial — brightness and volume from the macOS menu bar">
+</p>
 
-# TwinDial
+<p align="center">
+  <a href="https://github.com/MNeroba/TwinDial/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/MNeroba/TwinDial?style=flat&amp;label=release&amp;color=6856bd"></a>
+  <a href="https://github.com/MNeroba/TwinDial/actions/workflows/macos.yml"><img alt="macOS build and tests" src="https://github.com/MNeroba/TwinDial/actions/workflows/macos.yml/badge.svg?branch=main"></a>
+  <img alt="macOS 14 or later" src="https://img.shields.io/badge/macOS-14%2B-343448?logo=apple&amp;logoColor=white">
+  <img alt="Apple silicon" src="https://img.shields.io/badge/Apple_silicon-arm64-137b7e">
+  <img alt="Swift 6" src="https://img.shields.io/badge/Swift-6-c44c24?logo=swift&amp;logoColor=white">
+  <a href="LICENSE"><img alt="GPL-3.0-or-later" src="https://img.shields.io/badge/license-GPL--3.0%2B-635794"></a>
+</p>
 
-Brightness and speaker volume for external displays, from the macOS menu bar.
-Designed for an Apple silicon Mac with an Acer X27U and a Dell E2422HS in extended mode.
+<p align="center">
+  <strong><a href="https://github.com/MNeroba/TwinDial/releases/download/v0.3.1/TwinDial-0.3.1-macos-arm64.zip">Download TwinDial 0.3.1</a></strong> ·
+  <a href="https://github.com/MNeroba/TwinDial/releases/tag/v0.3.1">Release notes &amp; checksum</a> ·
+  <a href="#install">Install</a> ·
+  <a href="#architecture">Architecture</a> ·
+  <a href="#troubleshooting">Troubleshooting</a>
+</p>
 
-[Download TwinDial 0.3.1 for Apple silicon](https://github.com/MNeroba/TwinDial/releases/download/v0.3.1/TwinDial-0.3.1-macos-arm64.zip) · [Release notes and checksum](https://github.com/MNeroba/TwinDial/releases/tag/v0.3.1)
+**TwinDial** gives each external monitor its own brightness and speaker volume sliders. Move the pointer to the display you want to dim. Volume keys keep controlling the display playing your audio, even when the pointer is on another screen.
 
-## Changes in 0.3.1
+<p align="center">
+  <a href="Assets/Readme/controls.png"><img src="Assets/Readme/controls.png" width="54%" alt="TwinDial with native HDR brightness on the Acer X27U, hardware DDC/CI controls on the Dell E2422HS and the Acer selected for sound"></a>
+  &nbsp;
+  <a href="Assets/Readme/timer.png"><img src="Assets/Readme/timer.png" width="35%" alt="Keep Awake menu with a choice of timed sessions from five minutes to five hours or an indefinite session"></a>
+</p>
 
-- Build 7 adds a workaround for the Dell E2422HS over DisplayPort through a Thunderbolt dock. After a DDC null reply, TwinDial tries sending the same request twice, 50 ms apart, before reading. A validated paired response enables paired absolute brightness and volume writes for that connection. Refresh starts with ordinary requests again.
-- Each new series of brightness or volume key presses starts with a live hardware reading when hardware control is active. The menu bar shows an ellipsis while waiting for confirmation. A failed read cancels the relative change. A fine step moves at least one hardware unit.
-- DDC requires a unique match between the display and its service. Conflicting identifiers or indistinguishable monitors can leave only native HDR or software dimming available. Connections to the same service share a transaction queue across reconnects.
-- If HDR brightness does not reach the requested level after three checks, TwinDial switches to DDC or software dimming. The next key press uses the new route.
-- A failed timer replacement preserves the previous Keep Awake session. The installer cleans up failed checks and keeps recovery files if it cannot complete a rollback.
+<p align="center"><sub>Actual screens from version 0.3.1, build 7. Orange controls brightness, teal controls volume and the waveform marks the active audio output.</sub></p>
+
+## Everyday controls
+
+| Action | What happens |
+| --- | --- |
+| Click the menu bar icon | Open a card for each external display in extended mode. |
+| Press a brightness key | Adjust the screen under the pointer. macOS handles the built-in display. |
+| Press volume up, volume down or mute | Control the current HDMI or DisplayPort output if it matches one DDC-capable display. Headphones, built-in audio and ambiguous matches pass through to macOS. |
+| Hold <kbd>Shift</kbd> + <kbd>Option</kbd> while adjusting | Use a smaller step, with a minimum of one hardware unit. |
+| Click a speaker icon | Set that monitor to zero or restore the previous volume. |
+| Right-click the menu bar icon | Toggle Keep Awake without opening the panel. |
+| Click Refresh | Detect displays again after reconnecting a cable, changing HDR or enabling DDC/CI. |
+
+**Keep Awake** keeps the Mac and displays awake during idle time. Choose 5, 10, 15 or 30 minutes, 1, 2 or 5 hours, or an indefinite session. A filled cup marks an active session. Open the panel to see the countdown. The switch starts an indefinite session, and quitting ends it. Manual sleep and lid closure still work. Keeping displays on uses more battery.
 
 ## Install
 
-Requires macOS 14 or newer on Apple silicon.
+Requires **macOS 14 or later** on **Apple silicon**. Quit other apps that intercept display keys before launching TwinDial.
 
 ### Prebuilt app
 
-Download the ZIP above, quit any running copy of TwinDial, extract the archive and move `TwinDial.app` to `/Applications`. Launch it from there. The app is ad hoc signed and has not been notarized. macOS may block the downloaded build. You can also build from source.
+1. [Download the Apple silicon ZIP](https://github.com/MNeroba/TwinDial/releases/download/v0.3.1/TwinDial-0.3.1-macos-arm64.zip) and quit any running copy of TwinDial.
+2. Extract the archive, move `TwinDial.app` to `/Applications` and launch it there.
+3. For media keys, allow TwinDial in **System Settings → Privacy & Security → Accessibility**. Sliders work without this permission.
 
-### Build from source
+> [!NOTE]
+> The release is ad hoc signed and has not been notarized. macOS may block the download from launching. You can [build from source](#build-from-source) instead.
 
-Use Xcode 26 or newer with Swift 6. The build downloads no additional packages.
+<details>
+<summary>Verify the downloaded ZIP</summary>
 
-Clone the repository or extract the full source archive. In Terminal, open the TwinDial directory containing `build.sh` and run the following commands as your usual macOS user.
+Download the [SHA-256 file](https://github.com/MNeroba/TwinDial/releases/download/v0.3.1/TwinDial-0.3.1-macos-arm64.zip.sha256) into the same folder as the ZIP. In that folder, run
 
 ```sh
-bash test.sh && bash build.sh && /bin/bash ./Install.command
+shasum -a 256 -c TwinDial-0.3.1-macos-arm64.zip.sha256
 ```
 
-If you already built TwinDial, run `/bin/bash ./Install.command` from that directory. A temporary file preview can separate the installer from its build files. If you see `permission denied`, use the original script in the project folder. Avoid `sudo` because the installer uses your home directory for migration and backups.
+The result should end in `OK`.
 
-The installer uses the existing `.build/TwinDial.zip` if present. Run the build again after changing the source. It installs to `/Applications/TwinDial.app`, checks the ad hoc signature and launches the app. Quit other display key handlers first. TwinDial leaves their settings alone. Your account needs write access to /Applications. The installer migrates an existing copy from `~/Applications` and backs it up in `~/Library/Application Support/TwinDial/PreviousUser.zip`. After moving, check Accessibility and Open at login.
+</details>
 
-## Use
+**Privacy.** TwinDial handles system media events. It does not collect typed text, remap your keyboard, request raw keyboard access or contact a network service.
 
-Click the sliders icon in the menu bar. Each connected external display gets separate controls. Orange adjusts brightness and teal adjusts volume. The waveform marks the active display audio output.
+**Uninstall.** Disable **Open at login** if enabled, quit TwinDial and remove the app.
 
-- **Brightness** follows the pointer. The built-in screen stays under macOS control. Hold Shift and Option for smaller steps.
-- **Volume and mute** follow the current HDMI or DisplayPort audio output when its name identifies one display with DDC volume. Headphones, built-in audio and ambiguous devices pass through to macOS. Click the speaker to toggle zero volume and restore the previous level.
-- **Refresh** probes displays again after a cable change. The app also checks after wake and display changes.
-- **Open at login** is optional. Disable it before uninstalling. Quit and remove the app to uninstall.
+## Tested displays
 
-Allow Accessibility when prompted to use media keys. The sliders work without it. After replacing a locally signed build, remove and re-add TwinDial in Accessibility if necessary. TwinDial handles system media events only. It does not remap a keyboard, request raw keyboard access, collect typed text or use a network service.
+The following checks used the installed GitHub release on an M1 Max Mac with both displays in extended mode. The reported levels came from the display interfaces. They do not measure luminance or sound pressure.
 
-## Keep Awake
+| Display | Brightness | Speaker volume | Connection notes |
+| --- | --- | --- | --- |
+| Acer X27U | Native macOS HDR | DDC/CI | DisplayPort, active audio output |
+| Dell E2422HS | DDC/CI | DDC/CI | DisplayPort through a Thunderbolt dock |
 
-Right-click the TwinDial menu bar icon to toggle Keep Awake without opening the panel. Left-click to open the controls. Click the cup or switch to keep the Mac and displays awake indefinitely. Click again to stop. **Timer** starts a session for 5, 10, 15 or 30 minutes or 1, 2 or 5 hours. Choosing a duration replaces the current session. The switch always defaults to indefinite.
+Both monitors returned the changed brightness and volume levels and confirmed restoration. Brightness keys followed the pointer between displays.
 
-A filled cup in the menu bar indicates an active session. Open the menu to see the time remaining. Quitting ends the session and TwinDial starts with Keep Awake off. Manual sleep and lid closure still work. Keeping displays on increases battery use.
+<details>
+<summary>Why the Dell E2422HS sometimes needs two requests</summary>
 
-## Brightness order
+On the tested dock, a single Get VCP request repeatedly produced a DDC null reply. A single write could also succeed at the transport level while the monitor kept its old brightness.
 
-1. For active HDR only, try the macOS brightness slider via DisplayServices if it reports an adjustable, valid level.
-2. Otherwise try monitor brightness via DDC/CI (VCP 0x10).
-3. If both are unavailable, dim the display with a click-through overlay. Its maximum opacity is 90%. At 100% brightness the overlay is removed. Quitting clears it.
+For this model, TwinDial starts with a normal request. After a null reply, it sends the same request twice, 50 ms apart, before reading. Only a valid paired response enables paired absolute writes on that connection. A new binding starts with ordinary requests again.
 
-Speaker volume is probed separately (VCP 0x62). If unavailable, enable DDC/CI in the monitor menu, check the cable or dock and press Refresh. Software dimming does not provide speaker volume. Some monitors acknowledge writes without changing their output.
+</details>
 
-## Recovery and diagnostics
+## Architecture
 
-TwinDial checks the media key listener every 30 seconds. Audio output changes update the menu through CoreAudio. A wake or reconnect during a write triggers a fresh probe once the writes finish. A failed brightness write restores the last confirmed value. If native HDR control fails, TwinDial checks DDC and software dimming instead. Refresh retries the native route. Failed writes are never replayed on another display.
+<img src="Assets/Readme/architecture.svg" width="100%" alt="Media keys and display events feed Controls. The menu and Controls act on one Panel per monitor. Brightness uses DisplayServices, DDC/CI or an overlay. Keep Awake manages a separate power assertion.">
 
-DDC recovery uses bounded delays of 1, 3 and 9 seconds, including when only the initial volume read failed. Refresh starts a new attempt. To inspect display recovery and media key status in Terminal, run the following command.
+1. **Select the display.** [MediaKeyTap](Sources/MediaKeyTap.swift) decodes system events. [Controls](Sources/TwinDial.swift) uses pointer position for brightness and [CoreAudio](Sources/AudioOutputInfo.swift) for volume. The [menu](Sources/Menu.swift) also lets you adjust an individual monitor directly.
+2. **Choose the route.** Each [Panel](Sources/Panel.swift) tries [DisplayServices](Sources/BrightnessControl.swift) for adjustable, active HDR. Otherwise it reads DDC/CI brightness (`0x10`). If neither works, a click-through overlay dims the screen by up to 90%. Setting brightness to 100% or quitting removes it. Speaker volume (`0x62`) always requires DDC/CI.
+3. **Send and verify.** [DDCServiceMatcher](Sources/DDCServiceMatcher.swift) rejects conflicts and ambiguous display identities. [DDCControl](Sources/DDCControl.swift) serializes transactions per physical service across reconnects. A new key sequence starts with a live hardware reading. If it fails, TwinDial cancels the relative change. The menu bar shows an ellipsis while awaiting confirmation.
+4. **Recover.** On wake or a display change, TwinDial probes the displays again. It retries missing DDC controls after 1, 3 and 9 seconds. If native HDR brightness fails three readback checks, the next adjustment uses DDC or software dimming. Failed writes are never replayed on another display.
+
+[KeepAwake](Sources/KeepAwake.swift) manages an independent macOS power assertion. If a replacement timer cannot start, the previous session remains active.
+
+## Troubleshooting
+
+| Symptom | What to check |
+| --- | --- |
+| A screen is missing | Use extended mode. TwinDial skips mirrored and built-in displays. |
+| The card says **Software** or volume is unavailable | Enable DDC/CI in the monitor menu, check the cable or dock and click **Refresh**. Try a direct connection to isolate the dock. Software dimming cannot control speakers. |
+| Media keys stopped working after an update | Remove the old Accessibility entry, add `/Applications/TwinDial.app` again and enable it. TwinDial checks the listener every 30 seconds. |
+| Volume keys affect a different device | Check the default macOS audio output and the waveform in TwinDial. Identical names may prevent an unambiguous match. |
+| HDR stopped responding | Click **Refresh** to retry native control. Support depends on macOS, the monitor and the connection. |
+
+TwinDial uses undocumented CoreDisplay, DisplayServices and IOAVService APIs. Some displays acknowledge a command without physically changing their output.
+
+To inspect the last 15 minutes of display and media-key events, run
 
 ```sh
 log show --last 15m --info --predicate 'subsystem == "lv.mneroba.TwinDial"'
 ```
 
-Run `bash test.sh` for simulated monitor changes, transport failures, power requests and installer rollback tests in temporary directories. Run `bash build.sh && bash Install.command --check` to verify the signed archive without installing or launching the app. GitHub Actions runs tests, builds the app and checks the package on macOS without installing it.
+## Build from source
 
-## Limitations
+Use Xcode 26 or newer with Swift 6. The build downloads no additional packages.
 
-This version uses undocumented CoreDisplay, DisplayServices and IOAVService APIs. Availability depends on macOS, the display and the connection. Not notarized. Mirrored displays are skipped. A valid readback is not a measurement of luminance or sound. Tests exercise routing, level validation, media keys, display matching and DDC frames. Hardware checks are separate.
+```sh
+git clone https://github.com/MNeroba/TwinDial.git
+cd TwinDial
+bash test.sh && bash build.sh && bash Install.command --check
+```
+
+This runs the tests, builds `.build/TwinDial.zip` and verifies the package without installing it. [GitHub Actions](.github/workflows/macos.yml) runs the same checks. Tests cover routing, DDC frames, simulated transport failures, power requests and installer rollback.
+
+<details>
+<summary>Install a local build and migrate a previous copy</summary>
+
+After a successful build, run `/bin/bash ./Install.command` from the full project directory as your usual user. The installer uses the existing ZIP, so rebuild after source changes. Avoid `sudo`. Your account needs write access to `/Applications`.
+
+The installer verifies the signature, backs up an existing installation, installs the app and launches it. It migrates an older copy from `~/Applications`. Backups live in `~/Library/Application Support/TwinDial/` as `Previous.zip` and `PreviousUser.zip`. After a move, check Accessibility and Open at login.
+
+</details>
 
 ## License
 
-GPL-3.0-or-later. Includes adapted code from [OpenDisplay](https://github.com/aquitaine/OpenDisplay). See NOTICE and LICENSE.
+[GPL-3.0-or-later](LICENSE). TwinDial includes adapted code from [OpenDisplay](https://github.com/aquitaine/OpenDisplay). See [NOTICE](NOTICE) for attribution and the upstream revision.

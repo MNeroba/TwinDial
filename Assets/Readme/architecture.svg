@@ -1,0 +1,53 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1040" height="492" viewBox="0 0 1040 492" role="img" aria-labelledby="title desc">
+  <title id="title">How TwinDial routes input</title>
+  <desc id="desc">Controls routes media keys to the panel for one display. The menu controls each panel directly and manages Keep Awake separately. A panel can use DisplayServices, DDC/CI or an overlay.</desc>
+  <rect width="1040" height="492" rx="22" fill="#141626"/>
+  <g fill="none" stroke="#aaaecb" stroke-width="2.5" stroke-linejoin="round">
+    <path d="M316 83H373"/>
+    <path d="M520 133V193"/>
+    <path d="M724 83H697Q684 83 684 96V154Q684 166 670 166H616V193"/>
+    <path d="M868 133V193"/>
+    <path d="M172 196V167H418V135"/>
+    <path d="M520 294V365"/>
+    <path d="M464 294V328H172V365"/>
+    <path d="M576 294V328H868V365"/>
+  </g>
+  <path fill="#aaaecb" d="M373 83l-12-6v12z M418 135l-6 12h12z M520 193l-6-12h12z M616 193l-6-12h12z M868 193l-6-12h12z M172 365l-6-12h12z M520 365l-6-12h12z M868 365l-6-12h12z"/>
+  <g stroke-width="1.5">
+    <g fill="#24273e" stroke="#4d5274">
+      <rect x="28" y="34" width="288" height="99" rx="14"/>
+      <rect x="376" y="34" width="288" height="99" rx="14"/>
+      <rect x="724" y="34" width="288" height="99" rx="14"/>
+      <rect x="28" y="196" width="288" height="98" rx="14"/>
+      <rect x="724" y="196" width="288" height="98" rx="14"/>
+    </g>
+    <rect x="376" y="196" width="288" height="98" rx="14" fill="#36315b" stroke="#ac9ef4"/>
+    <rect x="28" y="368" width="288" height="94" rx="14" fill="#342a25" stroke="#c88845"/>
+    <rect x="376" y="368" width="288" height="94" rx="14" fill="#153639" stroke="#35baba"/>
+    <rect x="724" y="368" width="288" height="94" rx="14" fill="#342a25" stroke="#c88845"/>
+  </g>
+  <g font-family="-apple-system, BlinkMacSystemFont, Helvetica, Arial, sans-serif" text-anchor="middle">
+    <g font-size="23" font-weight="600" fill="#f3f4ff">
+      <text x="172" y="76">MediaKeyTap</text>
+      <text x="520" y="76">Controls</text>
+      <text x="868" y="76">Menu bar</text>
+      <text x="172" y="237">Display events</text>
+      <text x="520" y="237">Panel</text>
+      <text x="868" y="237">KeepAwake</text>
+      <text x="172" y="408" fill="#ffb356">DisplayServices</text>
+      <text x="520" y="408" fill="#51e4de">DDC/CI</text>
+      <text x="868" y="408" fill="#ffb356">Overlay</text>
+    </g>
+    <g font-size="18" fill="#d2d5e8">
+      <text x="172" y="106">Brightness, volume, mute</text>
+      <text x="520" y="106">Pointer or audio output</text>
+      <text x="868" y="106">Sliders and timer</text>
+      <text x="172" y="268">Wake or reconnect</text>
+      <text x="520" y="268">One per external display</text>
+      <text x="868" y="268">macOS power assertion</text>
+      <text x="172" y="437">Native HDR brightness</text>
+      <text x="520" y="437">Brightness and volume</text>
+      <text x="868" y="437">Software dimming</text>
+    </g>
+  </g>
+</svg>

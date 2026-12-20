@@ -1,0 +1,53 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1120" height="286" viewBox="0 0 1120 286" role="img" aria-labelledby="title desc">
+  <title id="title">TwinDial</title>
+  <desc id="desc">Two desktop displays with separate orange brightness and turquoise volume controls.</desc>
+  <defs>
+    <linearGradient id="sky" x2="1" y2=".35">
+      <stop stop-color="#16152b"/><stop offset=".55" stop-color="#211e3b"/><stop offset="1" stop-color="#0b222b"/>
+    </linearGradient>
+    <linearGradient id="frame" x2="0" y2="1">
+      <stop stop-color="#a8afcf"/><stop offset=".6" stop-color="#767993"/><stop offset="1" stop-color="#454a65"/>
+    </linearGradient>
+    <linearGradient id="glass" x2="1" y2="1">
+      <stop stop-color="#282948"/><stop offset="1" stop-color="#131622"/>
+    </linearGradient>
+    <radialGradient id="warm">
+      <stop stop-color="#fa8835" stop-opacity=".5"/><stop offset="1" stop-color="#fa8835" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="cool">
+      <stop stop-color="#17ded1" stop-opacity=".38"/><stop offset="1" stop-color="#17ded1" stop-opacity="0"/>
+    </radialGradient>
+    <g id="screen">
+      <path d="M-19 63h38l4 24h18v5h-82v-5h18z" fill="url(#frame)"/>
+      <rect x="-111" y="-69" width="222" height="140" rx="12" fill="#080b15" stroke="url(#frame)" stroke-width="2"/>
+      <rect x="-104" y="-62" width="208" height="125" rx="7" fill="url(#glass)"/>
+      <g fill="none" stroke="#ffae4d" stroke-width="3" stroke-linecap="round">
+        <circle cx="-72" cy="-22" r="7"/>
+        <path d="M-72-37v3m0 24v3m-15-15h3m24 0h3m-26-11 2.5 2.5m17 17 2.5 2.5m-22 0 2.5-2.5m17-17L-61-33"/>
+      </g>
+      <path d="M-85 18h6l9-7v24l-9-7h-6z" fill="#4be5de"/>
+      <path d="M-65 17q5 6 0 12m5-16q9 10 0 20" fill="none" stroke="#4be5de" stroke-width="2.5" stroke-linecap="round"/>
+      <path d="M-38-22H82M-38 23H82" stroke="#51536c" stroke-width="8" stroke-linecap="round"/>
+    </g>
+  </defs>
+  <rect width="1120" height="286" rx="24" fill="url(#sky)"/>
+  <ellipse cx="693" cy="145" rx="237" ry="140" fill="url(#warm)"/>
+  <ellipse cx="927" cy="146" rx="193" ry="140" fill="url(#cool)"/>
+  <g font-family="-apple-system, BlinkMacSystemFont, Helvetica, Arial, sans-serif">
+    <text x="58" y="126" font-size="86" font-weight="700" letter-spacing="-4" fill="#fafaff">TwinDial</text>
+    <text x="62" y="178" font-size="27" font-weight="500" fill="#ffb356">Brightness<tspan fill="#b9bbd4"> and </tspan><tspan fill="#51e4de">volume</tspan></text>
+    <text x="62" y="214" font-size="27" fill="#e1e2f5">from the macOS menu bar</text>
+  </g>
+  <g transform="translate(692 131)">
+    <use href="#screen"/>
+    <path d="M-38-22H55" stroke="#ffab42" stroke-width="8" stroke-linecap="round"/>
+    <path d="M-38 23H3" stroke="#30dbd6" stroke-width="8" stroke-linecap="round"/>
+    <g fill="#fff"><circle cx="55" cy="-22" r="10"/><circle cx="3" cy="23" r="10"/></g>
+  </g>
+  <g transform="translate(940 131)">
+    <use href="#screen"/>
+    <path d="M-38-22H12" stroke="#ffab42" stroke-width="8" stroke-linecap="round"/>
+    <path d="M-38 23H40" stroke="#30dbd6" stroke-width="8" stroke-linecap="round"/>
+    <g fill="#fff"><circle cx="12" cy="-22" r="10"/><circle cx="40" cy="23" r="10"/></g>
+  </g>
+</svg>
