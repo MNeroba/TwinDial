@@ -83,6 +83,18 @@ struct RecoveryTests {
     }
 
     static func main() async throws {
+        let partial = LevelDisplay(.brightness, name: "Dell", value: 0.09375)
+        precondition(partial.fill(0) == 1 && partial.fill(1) == 0.5 && partial.fill(2) == 0)
+        precondition(partial.glyph == "sun.max.fill")
+        let muted = LevelDisplay(.volume, name: "Mac", value: 0.8, muted: true)
+        precondition(muted.label == "Muted" && muted.fill(0) == 0 && muted.glyph == "speaker.slash.fill")
+        precondition(LevelDisplay(.volume, name: "Acer", value: 0).glyph == "speaker.slash.fill")
+        precondition(LevelDisplay(.volume, name: "Acer", value: .nan).label == "Unconfirmed")
+        precondition(LevelDisplay(.brightness, name: "Dell", value: 1.5).fill(15) == 1)
+        let left = CGRect(x: -1920, y: 170, width: 1920, height: 1000)
+        let frame = LevelDisplay.frame(in: left)
+        precondition(frame.midX == left.midX && frame.minY == left.minY + 140 && left.contains(frame))
+        print("On-screen level, mute and placement checks passed")
         let wire = Transport.shared
         let delays: [Duration] = [.milliseconds(120), .milliseconds(150)]
         let p = Panel(id: 1, name: "SDR", retryDelays: delays)
@@ -100,7 +112,7 @@ struct RecoveryTests {
             await wire.count(1) == 3 && p.volume == 0.5
         }
         p.setLight(0.8)
-        try await eventually("failed write rolls back") { p.brightness == 0.5 && !p.error.isEmpty }
+        try await eventually("failed write rolls back") { p.brightness == 0.5 && !p.brightnessError.isEmpty && p.volumeError.isEmpty }
         p.retire()
         try await Task.sleep(for: .milliseconds(220))
         let count = await wire.count(1)
@@ -175,12 +187,16 @@ struct RecoveryTests {
         await wire.pauseNext()
         live.adjustSound(-1.0 / 16)
         try await eventually("second live read pending") { await wire.paused }
-        live.setSound(0.231)
+        var sliderFeedback: [Float?] = []
+        live.setSound(0.231) { sliderFeedback.append($0) }
+        precondition(sliderFeedback == [0.231], "Preview the slider immediately")
         await wire.resume()
         try await eventually("slider overrides in-flight keys") { live.volume == 0.23 }
+        precondition(sliderFeedback == [0.231, 0.23], "Show the rounded hardware value")
         await wire.failNext()
-        live.adjustSound(-1.0 / 16)
+        live.adjustSound(-1.0 / 16) { sliderFeedback.append($0) }
         try await eventually("failed live read never uses cached level") { live.volume == nil }
+        precondition(sliderFeedback == [0.231, 0.23, nil], "Do not show a stale value after a failed read")
         let history = await wire.writes
         precondition(history == [4, 14, 0, 32, 51, 23])
         try await eventually("volume recovers after read failure") { live.volume == 0.23 }

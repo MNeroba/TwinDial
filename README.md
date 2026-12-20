@@ -12,36 +12,72 @@
 </p>
 
 <p align="center">
-  <strong><a href="https://github.com/MNeroba/TwinDial/releases/download/v0.3.1/TwinDial-0.3.1-macos-arm64.zip">Download TwinDial 0.3.1</a></strong> ·
-  <a href="https://github.com/MNeroba/TwinDial/releases/tag/v0.3.1">Release notes &amp; checksum</a> ·
+  <strong><a href="https://github.com/MNeroba/TwinDial/releases/download/v0.4.0/TwinDial-0.4.0-macos-arm64.zip">Download TwinDial 0.4.0</a></strong> ·
+  <a href="https://github.com/MNeroba/TwinDial/releases/tag/v0.4.0">Release notes &amp; checksum</a> ·
+  <a href="#new-in-040">What’s new</a> ·
   <a href="#install">Install</a> ·
   <a href="#architecture">Architecture</a> ·
   <a href="#troubleshooting">Troubleshooting</a>
 </p>
 
-**TwinDial** gives each external monitor its own brightness and speaker volume sliders. Move the pointer to the display you want to dim. Volume keys keep controlling the display playing your audio, even when the pointer is on another screen.
+**TwinDial** puts one volume slider for your active audio output and a brightness slider for each external monitor in the macOS menu bar. Move the pointer to the screen you want to dim. The volume keys still follow the device playing your audio.
 
 <p align="center">
-  <a href="Assets/Readme/controls.png"><img src="Assets/Readme/controls.png" width="54%" alt="TwinDial with native HDR brightness on the Acer X27U, hardware DDC/CI controls on the Dell E2422HS and the Acer selected for sound"></a>
+  <a href="Assets/Readme/controls.png"><img src="Assets/Readme/controls.png" width="38%" alt="TwinDial showing X27U sound, separate Acer and Dell brightness sliders and Keep Awake"></a>
   &nbsp;
-  <a href="Assets/Readme/timer.png"><img src="Assets/Readme/timer.png" width="35%" alt="Keep Awake menu with a choice of timed sessions from five minutes to five hours or an indefinite session"></a>
+  <a href="Assets/Readme/outputs.png"><img src="Assets/Readme/outputs.png" width="57%" alt="Sound menu with X27U checked, Dell, USB devices, MacBook Pro speakers and the AirPlay settings shortcut"></a>
 </p>
 
-<p align="center"><sub>Actual screens from version 0.3.1, build 7. Orange controls brightness, teal controls volume and the waveform marks the active audio output.</sub></p>
+<p align="center"><sub>TwinDial 0.4.0 · Build 10 · Click the device name in Sound to switch outputs.</sub></p>
+
+## New in 0.4.0
+
+### One volume slider for the active output
+
+Choose a device in **Sound** to change the Mac’s default audio output. A checkmark follows the current device, including changes made in macOS. Connecting or disconnecting a device updates the list. TwinDial leaves the separate sound effects setting alone.
+
+| Output | How volume works |
+| --- | --- |
+| HDMI or DisplayPort monitor | TwinDial uses DDC/CI when the output matches one monitor. Switching monitors moves the volume control to the new output. |
+| Mac speakers, headphones, USB or Bluetooth | The slider adjusts system volume when the device supports it. macOS handles the volume keys. |
+| AirPlay | Connected receivers appear when Core Audio exposes them as outputs. The slider appears if the receiver supports volume control. |
+
+**Connecting an AirPlay receiver.** If the receiver is missing from the list, choose **AirPlay & Sound Settings…** and select it in [Sound → Output](https://support.apple.com/en-gb/guide/mac-help/mchlp2256/mac). macOS handles discovery and pairing. A TV may wake when selected. The connected receiver may appear as **AirPlay** in TwinDial.
+
+You can hide the macOS Sound icon in menu bar settings if you prefer to use TwinDial alone. TwinDial leaves that preference unchanged.
+
+### On-screen feedback
+
+<p align="center">
+  <a href="Assets/Readme/brightness.png"><img src="Assets/Readme/brightness.png" width="180" alt="Dell E2422HS brightness at 10 percent"></a>
+  &nbsp;&nbsp;&nbsp;
+  <a href="Assets/Readme/volume.png"><img src="Assets/Readme/volume.png" width="180" alt="Acer X27U volume at 20 percent"></a>
+</p>
+
+Adjust a slider or press a media key handled by TwinDial. The device name, percentage and 16-segment bar appear near the bottom of the target display. The indicator lets clicks pass through and fades after 1.2 seconds. For system volume sliders, it appears on the screen with the pointer.
+
+The new speaker-and-sun icon stays in place during adjustments. A cup replaces it while **Keep Awake** is active.
 
 ## Everyday controls
 
 | Action | What happens |
 | --- | --- |
-| Click the menu bar icon | Open a card for each external display in extended mode. |
+| Click the menu bar icon | Open Sound, Brightness and Keep Awake. |
 | Press a brightness key | Adjust the screen under the pointer. macOS handles the built-in display. |
 | Press volume up, volume down or mute | Control the current HDMI or DisplayPort output if it matches one DDC-capable display. Headphones, built-in audio and ambiguous matches pass through to macOS. |
-| Hold <kbd>Shift</kbd> + <kbd>Option</kbd> while adjusting | Use a smaller step, with a minimum of one hardware unit. |
-| Click a speaker icon | Set that monitor to zero or restore the previous volume. |
+| Hold <kbd>Shift</kbd> + <kbd>Option</kbd> with a media key | Use a smaller step, with a minimum of one hardware unit. |
+| Click a speaker icon | Mute or restore the active output when supported. |
 | Right-click the menu bar icon | Toggle Keep Awake without opening the panel. |
 | Click Refresh | Detect displays again after reconnecting a cable, changing HDR or enabling DDC/CI. |
 
 **Keep Awake** keeps the Mac and displays awake during idle time. Choose 5, 10, 15 or 30 minutes, 1, 2 or 5 hours, or an indefinite session. A filled cup marks an active session. Open the panel to see the countdown. The switch starts an indefinite session, and quitting ends it. Manual sleep and lid closure still work. Keeping displays on uses more battery.
+
+<details>
+<summary>See the Keep Awake timer menu</summary>
+
+<p align="center"><a href="Assets/Readme/timer.png"><img src="Assets/Readme/timer.png" width="320" alt="Keep Awake durations from five minutes to five hours or indefinitely"></a></p>
+
+</details>
 
 ## Install
 
@@ -49,9 +85,9 @@ Requires **macOS 14 or later** on **Apple silicon**. Quit other apps that interc
 
 ### Prebuilt app
 
-1. [Download the Apple silicon ZIP](https://github.com/MNeroba/TwinDial/releases/download/v0.3.1/TwinDial-0.3.1-macos-arm64.zip) and quit any running copy of TwinDial.
+1. [Download the Apple silicon ZIP](https://github.com/MNeroba/TwinDial/releases/download/v0.4.0/TwinDial-0.4.0-macos-arm64.zip) and quit any running copy of TwinDial.
 2. Extract the archive, move `TwinDial.app` to `/Applications` and launch it there.
-3. For media keys, allow TwinDial in **System Settings → Privacy & Security → Accessibility**. Sliders work without this permission.
+3. For media keys, allow TwinDial in **System Settings → Privacy & Security → Accessibility**. After an update, you may need to remove the old entry and add the app again. Sliders work without this permission.
 
 > [!NOTE]
 > The release is ad hoc signed and has not been notarized. macOS may block the download from launching. You can [build from source](#build-from-source) instead.
@@ -59,13 +95,17 @@ Requires **macOS 14 or later** on **Apple silicon**. Quit other apps that interc
 <details>
 <summary>Verify the downloaded ZIP</summary>
 
-Download the [SHA-256 file](https://github.com/MNeroba/TwinDial/releases/download/v0.3.1/TwinDial-0.3.1-macos-arm64.zip.sha256) into the same folder as the ZIP. In that folder, run
+Download the [SHA-256 file](https://github.com/MNeroba/TwinDial/releases/download/v0.4.0/TwinDial-0.4.0-macos-arm64.zip.sha256) into the same folder as the ZIP. In that folder, run
 
 ```sh
-shasum -a 256 -c TwinDial-0.3.1-macos-arm64.zip.sha256
+shasum -a 256 -c TwinDial-0.4.0-macos-arm64.zip.sha256
 ```
 
-The result should end in `OK`.
+The result should end in `OK`. The SHA-256 digest for build 10 is
+
+```text
+7d1562d9b0a35fd6f85a7993433769b69354c86c3479b709f1e426cf9919f777
+```
 
 </details>
 
@@ -73,16 +113,18 @@ The result should end in `OK`.
 
 **Uninstall.** Disable **Open at login** if enabled, quit TwinDial and remove the app.
 
-## Tested displays
+## Tested hardware
 
-The following checks used the installed GitHub release on an M1 Max Mac with both displays in extended mode. The reported levels came from the display interfaces. They do not measure luminance or sound pressure.
+TwinDial 0.4.0 was tested on an M1 Max Mac with both displays in extended mode. The values below come from device readbacks.
 
 | Display | Brightness | Speaker volume | Connection notes |
 | --- | --- | --- | --- |
 | Acer X27U | Native macOS HDR | DDC/CI | DisplayPort, active audio output |
 | Dell E2422HS | DDC/CI | DDC/CI | DisplayPort through a Thunderbolt dock |
 
-Both monitors returned the changed brightness and volume levels and confirmed restoration. Brightness keys followed the pointer between displays.
+With the pointer on the Dell and the Acer selected for sound, a fine volume step changed only the Acer from 20% to 18%. A brightness step changed only the Dell from 10% to 12%. Both returned to their previous levels.
+
+Audio switching was also tested with MacBook Pro speakers, Elgato Wave:3 and a USB PnP Audio Device. A Sony TV connected through macOS Sound settings. TwinDial followed the AirPlay route, adjusted the reported volume from 1% to 2% and restored it before returning to the Acer.
 
 <details>
 <summary>Why the Dell E2422HS sometimes needs two requests</summary>
@@ -95,12 +137,23 @@ For this model, TwinDial starts with a normal request. After a null reply, it se
 
 ## Architecture
 
-<img src="Assets/Readme/architecture.svg" width="100%" alt="Media keys and display events feed Controls. The menu and Controls act on one Panel per monitor. Brightness uses DisplayServices, DDC/CI or an overlay. Keep Awake manages a separate power assertion.">
+[Controls](Sources/TwinDial.swift) routes input from [MediaKeyTap](Sources/MediaKeyTap.swift) and the [menu](Sources/Menu.swift). Brightness follows the pointer. Volume follows the current Core Audio output.
 
-1. **Select the display.** [MediaKeyTap](Sources/MediaKeyTap.swift) decodes system events. [Controls](Sources/TwinDial.swift) uses pointer position for brightness and [CoreAudio](Sources/AudioOutputInfo.swift) for volume. The [menu](Sources/Menu.swift) also lets you adjust an individual monitor directly.
-2. **Choose the route.** Each [Panel](Sources/Panel.swift) tries [DisplayServices](Sources/BrightnessControl.swift) for adjustable, active HDR. Otherwise it reads DDC/CI brightness (`0x10`). If neither works, a click-through overlay dims the screen by up to 90%. Setting brightness to 100% or quitting removes it. Speaker volume (`0x62`) always requires DDC/CI.
-3. **Send and verify.** [DDCServiceMatcher](Sources/DDCServiceMatcher.swift) rejects conflicts and ambiguous display identities. [DDCControl](Sources/DDCControl.swift) serializes transactions per physical service across reconnects. A new key sequence starts with a live hardware reading. If it fails, TwinDial cancels the relative change. The menu bar shows an ellipsis while awaiting confirmation.
-4. **Recover.** On wake or a display change, TwinDial probes the displays again. It retries missing DDC controls after 1, 3 and 9 seconds. If native HDR brightness fails three readback checks, the next adjustment uses DDC or software dimming. Failed writes are never replayed on another display.
+### Audio routing
+
+[AudioOutputs](Sources/AudioOutputs.swift) listens for device and volume changes. Before switching, it checks both the Core Audio object ID and device UID. It waits for macOS to confirm the new output and rejects input from a stale slider.
+
+- For HDMI and DisplayPort, [AudioOutputInfo](Sources/AudioOutputInfo.swift) and [Dial](Sources/Policy.swift) match the device to a single display. If the match is ambiguous, TwinDial leaves the keys to macOS.
+- For other outputs, TwinDial checks whether macOS exposes writable volume and mute controls. It reads the level back after a change.
+
+### Display controls
+
+<img src="Assets/Readme/architecture.svg" width="100%" alt="Media keys and display events feed Controls. Each external display has a Panel using DisplayServices, DDC/CI or an overlay. Keep Awake manages a separate power assertion.">
+
+1. Each [Panel](Sources/Panel.swift) tries [DisplayServices](Sources/BrightnessControl.swift) for adjustable, active HDR. Otherwise it reads DDC/CI brightness (`0x10`). If neither works, a click-through overlay dims the screen by up to 90%. Setting brightness to 100% or quitting removes it. Monitor speaker volume uses DDC/CI (`0x62`).
+2. [DDCServiceMatcher](Sources/DDCServiceMatcher.swift) rejects conflicts and ambiguous display identities. [DDCControl](Sources/DDCControl.swift) serializes transactions per physical service across reconnects. A new key sequence starts with a live hardware reading. If it fails, TwinDial cancels the relative change.
+3. [LevelHUD](Sources/LevelHUD.swift) displays the requested level and updates it with the hardware reading. A failed readback shows **Unconfirmed**. A delayed reply cannot replace a newer adjustment on another screen.
+4. On wake or a display change, TwinDial probes the displays again. It retries missing DDC controls after 1, 3 and 9 seconds. If native HDR brightness fails three readback checks, the next adjustment uses DDC or software dimming. Failed writes are never replayed on another display.
 
 [KeepAwake](Sources/KeepAwake.swift) manages an independent macOS power assertion. If a replacement timer cannot start, the previous session remains active.
 
@@ -109,9 +162,9 @@ For this model, TwinDial starts with a normal request. After a null reply, it se
 | Symptom | What to check |
 | --- | --- |
 | A screen is missing | Use extended mode. TwinDial skips mirrored and built-in displays. |
-| The card says **Software** or volume is unavailable | Enable DDC/CI in the monitor menu, check the cable or dock and click **Refresh**. Try a direct connection to isolate the dock. Software dimming cannot control speakers. |
+| The brightness row says **Software** or volume is unavailable | Enable DDC/CI in the monitor menu, check the cable or dock and click **Refresh**. Try a direct connection to isolate the dock. Software dimming cannot control speakers. |
 | Media keys stopped working after an update | Remove the old Accessibility entry, add `/Applications/TwinDial.app` again and enable it. TwinDial checks the listener every 30 seconds. |
-| Volume keys affect a different device | Check the default macOS audio output and the waveform in TwinDial. Identical names may prevent an unambiguous match. |
+| Volume keys affect a different device | Compare the default macOS output with the device shown in **Sound**. Identical names may prevent an unambiguous match. |
 | HDR stopped responding | Click **Refresh** to retry native control. Support depends on macOS, the monitor and the connection. |
 
 TwinDial uses undocumented CoreDisplay, DisplayServices and IOAVService APIs. Some displays acknowledge a command without physically changing their output.
@@ -132,7 +185,7 @@ cd TwinDial
 bash test.sh && bash build.sh && bash Install.command --check
 ```
 
-This runs the tests, builds `.build/TwinDial.zip` and verifies the package without installing it. [GitHub Actions](.github/workflows/macos.yml) runs the same checks. Tests cover routing, DDC frames, simulated transport failures, power requests and installer rollback.
+This runs the tests, builds `.build/TwinDial.zip` and verifies the package without installing it. [GitHub Actions](.github/workflows/macos.yml) runs the same checks. Tests cover on-screen indicators, routing, DDC frames, simulated transport failures, power requests and installer rollback. [Audio tests](Tests/Audio.swift) simulate output changes, AirPlay, device removal, mute and volume readback without changing the Mac’s audio settings.
 
 <details>
 <summary>Install a local build and migrate a previous copy</summary>

@@ -11,7 +11,8 @@ final class Panel: ObservableObject, Identifiable {
     @Published private(set) var brightness: Float = 1
     @Published private(set) var volume: Float?
     @Published private(set) var checkingSound = true
-    @Published private(set) var error = ""
+    @Published private(set) var brightnessError = ""
+    @Published private(set) var volumeError = ""
     @Published private(set) var hdr = false
     // IORegistry can change between two panels' discovery walks. Check ownership
     // again when publishing on the main actor, even after a unique snapshot match.
@@ -171,7 +172,8 @@ final class Panel: ObservableObject, Identifiable {
             route = .probing
         }
         hdr = nowHDR
-        error = ""
+        brightnessError = ""
+        volumeError = ""
         checkingSound = true
         let lightStart = light.revision, audioStart = sound.revision
         let display = id, control = native, existing = bus
@@ -239,10 +241,13 @@ final class Panel: ObservableObject, Identifiable {
         enqueue(.step(step), for: sound, feedback: feedback)
     }
 
-    func toggleMute() { mute(feedback: nil) }
     func mute(feedback: ((Float?) -> Void)?) { enqueue(.mute, for: sound, feedback: feedback) }
-    func setSound(_ value: Float) { enqueue(.absolute(value), for: sound) }
-    func setLight(_ value: Float) { enqueue(.absolute(value), for: light) }
+    func setSound(_ value: Float, feedback: ((Float?) -> Void)? = nil) {
+        enqueue(.absolute(value), for: sound, feedback: feedback)
+    }
+    func setLight(_ value: Float, feedback: ((Float?) -> Void)? = nil) {
+        enqueue(.absolute(value), for: light, feedback: feedback)
+    }
 
     private func enqueue(_ change: Change, for level: Level, feedback: ((Float?) -> Void)? = nil) {
         guard active, !deferredRebind else { return }
@@ -253,10 +258,11 @@ final class Panel: ObservableObject, Identifiable {
             if level === light && route == .probing { return }
             level.changes.removeAll()
             publish(Dial.clamp(value), for: level)
+            feedback?(Dial.clamp(value))
         }
         level.changes.append(change)
         level.feedback = feedback
-        error = ""
+        if level === light { brightnessError = "" } else { volumeError = "" }
         if level === light && route == .probing { return }
         startWriter(level)
     }
@@ -332,7 +338,9 @@ final class Panel: ObservableObject, Identifiable {
         }
 
         while token == generation && !Task.isCancelled && !level.changes.isEmpty {
+            let fromKey = !level.hasAbsoluteTarget
             let requested = target(for: level, hardware: !useNative)
+            if fromKey { level.feedback?(requested) }
             publish(requested, for: level)
             let actual: Float?
             if useNative {
@@ -359,7 +367,8 @@ final class Panel: ObservableObject, Identifiable {
                 publish(actual, for: level)
                 let tolerance = useNative ? 0.035 : max(0.035, 0.5 / Float(level.maximum))
                 if abs(actual - requested) > tolerance {
-                    error = level === light ? "Display returned a different brightness." : "Display returned a different volume."
+                    if level === light { brightnessError = "Display returned a different brightness." }
+                    else { volumeError = "Display returned a different volume." }
                 }
                 level.feedback?(actual)
                 level.feedback = nil
@@ -388,12 +397,13 @@ final class Panel: ObservableObject, Identifiable {
         level.feedback = nil
         if level === light {
             brightness = light.confirmed
-            error = "Brightness unconfirmed. Last known level shown."
+            brightnessError = "Brightness unconfirmed. Last known level shown."
         } else {
             volume = nil
-            error = "Volume unavailable. Check DDC/CI."
+            volumeError = "Volume unavailable. Check DDC/CI."
         }
-        log.error("Level unconfirmed: \(self.error, privacy: .public)")
+        let message = level === light ? brightnessError : volumeError
+        log.error("Level unconfirmed: \(message, privacy: .public)")
         if native {
             skipNative = true
             deferredRebind = true
