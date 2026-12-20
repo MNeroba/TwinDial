@@ -58,12 +58,12 @@ struct PanelView: View {
                     .accessibilityLabel("Checking brightness")
             } else {
                 LevelRow(title: "Brightness, " + panel.name, icon: "sun.max.fill", color: .orange,
-                         level: Binding(get: { panel.brightness }, set: panel.setLight))
+                         level: Binding(get: { panel.brightness }, set: { panel.setLight($0) }))
             }
             if let volume = panel.volume {
                 LevelRow(title: "Volume, " + panel.name,
                          icon: volume == 0 ? "speaker.slash.fill" : "speaker.wave.2.fill",
-                         color: .teal, level: Binding(get: { panel.volume ?? 0 }, set: panel.setSound),
+                         color: .teal, level: Binding(get: { panel.volume ?? 0 }, set: { panel.setSound($0) }),
                          mute: panel.toggleMute)
             } else {
                 HStack(spacing: 10) {
@@ -128,7 +128,7 @@ struct Popover: View {
             }
             Divider()
             HStack(spacing: 9) {
-                Toggle("Open at login", isOn: Binding(get: { controls.login }, set: controls.setLogin))
+                Toggle("Open at login", isOn: Binding(get: { controls.login }, set: { controls.setLogin($0) }))
                     .toggleStyle(.checkbox).controlSize(.small)
                 Spacer()
                 if controls.listening {

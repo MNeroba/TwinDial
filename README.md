@@ -25,7 +25,7 @@ Download the ZIP above, quit any running copy of TwinDial, extract the archive a
 
 ### Build from source
 
-Use Xcode 26 or newer with Swift 6. Xcode 16.4 can crash while compiling the optimized SwiftUI menu. The build downloads no additional packages.
+Use Xcode 26 or newer with Swift 6. The build downloads no additional packages.
 
 Clone the repository or extract the full source archive. In Terminal, open the TwinDial directory containing `build.sh` and run the following commands as your usual macOS user.
 
