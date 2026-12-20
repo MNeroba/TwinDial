@@ -1,0 +1,6 @@
+TwinDial • 2026-12-20 • GNU GPL v3 or later. Provided without warranty.
+Includes modified Swift sources from OpenDisplay, copyright the OpenDisplay contributors.
+https://github.com/aquitaine/OpenDisplay/tree/4267797ea26b29e6371ebccda34d5019735b4574
+DDCControl, DDCServiceMatcher, BrightnessControl, MediaKeyTap, MediaKey and AudioOutputInfo
+are adapted from that project. Changes include brightness and volume only, matching safeguards,
+standalone compilation and active HDR detection. Corresponding sources and build script included.
