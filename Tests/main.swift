@@ -18,6 +18,9 @@ check(Dial.audioIndex("Acer X27U", names: names) == 0, "Acer")
 check(Dial.audioIndex("E2422HS (DisplayPort)", names: names) == 1, "Dell")
 check(Dial.audioIndex("MacBook Pro Speakers", names: names) == nil, "Native sound")
 check(Dial.audioIndex("X27U", names: ["X27U","X27U"]) == nil, "Ambiguous output")
+check(Dial.audioIndex("Other 1080p", names: ["Example 1080p"]) == nil, "Ignore resolutions")
+check(Dial.audioIndex("Other 144Hz", names: ["Example 144Hz"]) == nil, "Ignore refresh rate")
+check(Dial.audioIndex("Acer X27U", names: ["Acer X27U", "Other X27U"]) == 0, "Prefer exact name")
 check(MediaKeyAction.from(nxKeyType: 3) == .brightnessDown, "Brightness down")
 check(MediaKeyAction.from(nxKeyType: 7) == .muteToggle, "Mute")
 check(MediaKeyAction.from(nxKeyType: 16) == nil, "Play passes through")
@@ -26,12 +29,66 @@ var packet: [UInt8] = [0x6e,0x88,2,0,0x62,0,0,100,0,31]
 packet.append(packet.reduce(0x50, ^))
 check(ExternalDisplayDDC.scanReply(in: [1,2]+packet, vcp: 0x62)?.current == 31, "Prefixed reply")
 check(ExternalDisplayDDC.scanReply(in: packet, vcp: 0x10) == nil, "Wrong feature")
+var later = packet
+later[9] = 77
+later[10] = later.prefix(10).reduce(0x50, ^)
+check(ExternalDisplayDDC.scanReply(in: packet + later, vcp: 0x62) == nil, "Conflicting frames require retry")
+check(ExternalDisplayDDC.scanReply(in: packet + packet, vcp: 0x62)?.current == 31, "Duplicate frames")
+check(ExternalDisplayDDC.setVCPPacket(vcp: 0x10, value: 0x1234, sourceAddress: 0x51)
+      == [0x84, 0x03, 0x10, 0x12, 0x34, 0x8e], "Set VCP byte order and checksum")
 packet[10] ^= 1
 check(ExternalDisplayDDC.scanReply(in: packet, vcp: 0x62) == nil, "Bad checksum")
+// Captured E2422HS responses on DisplayPort via Thunderbolt. The stale tail of
+// the null response looks like the previous brightness (50), but is not a level.
+let nullReply: [UInt8] = [0x6e, 0x80, 0xbe, 0, 0x10, 0, 0, 100, 0, 50, 0xf2]
+let lightReply: [UInt8] = [0x6e, 0x88, 2, 0, 0x10, 0, 0, 100, 0, 50, 0xf2]
+let silentReply: [UInt8] = [0x6e, 0x88, 2, 0, 0x62, 0, 0, 100, 0, 0, 0xb2]
+var mode = DDCTransferMode(vendor: 4268, model: 61753)
+check(!mode.pairRequests && !mode.pairWrites, "Ordinary transport at bind")
+check(mode.observe(lightReply, code: 0x10, paired: false)?.current == 50 && !mode.pairRequests,
+      "Working single requests stay single")
+check(mode.observe(nullReply, code: 0x10, paired: false) == nil && mode.pairRequests && !mode.pairWrites,
+      "Probe repeated GET after Dell null reply")
+check(mode.observe(packet, code: 0x62, paired: true) == nil && !mode.pairWrites,
+      "Bad checksum cannot enable paired writes")
+check(mode.observe(lightReply, code: 0x62, paired: true) == nil && !mode.pairWrites,
+      "Wrong feature cannot enable paired writes")
+check(mode.observe(silentReply, code: 0x62, paired: true)?.current == 0 && mode.pairWrites,
+      "Confirmed paired response with volume zero")
+check(mode.observe(nullReply + lightReply, code: 0x10, paired: true) == nil, "Ignore stale frames after null")
+for (vendor, model): (UInt32, UInt32) in [(1138, 2838), (4268, 61754), (1138, 61753)] {
+    var otherMode = DDCTransferMode(vendor: vendor, model: model)
+    _ = otherMode.observe(nullReply, code: 0x10, paired: false)
+    check(!otherMode.pairRequests && !otherMode.pairWrites, "Quirk limited to Dell E2422HS")
+}
+
 let acer = DDCServiceMatcher.Candidate(legacyManufacturerID: 1138, productID: 2838)
 let dell = DDCServiceMatcher.Candidate(legacyManufacturerID: 4268, productID: 61753)
 let target = DDCServiceMatcher.Target(vendorNumber: 1138, productNumber: 2838, serialNumber: 0)
-check(DDCServiceMatcher.bestIndex(of: [dell, acer], against: target, fallbackIndex: 0) == 1, "Reversed order")
+typealias Matcher = DDCServiceMatcher
+check(Matcher.match(0, targets: [target], candidates: [dell, acer]) == 1, "Reversed order")
+let numbered = Matcher.Candidate(legacyManufacturerID: 1138, productID: 2838, serialNumber: 111)
+let numberedTarget = Matcher.Target(vendorNumber: 1138, productNumber: 2838, serialNumber: 111)
+check(Matcher.match(0, targets: [target], candidates: [acer, acer]) == nil, "Ambiguous proxies")
+check(Matcher.match(0, targets: [target, target], candidates: [acer]) == nil, "Ambiguous displays")
+check(Matcher.match(0, targets: [target, numberedTarget], candidates: [numbered]) == nil, "Stronger owner")
+check(Matcher.match(1, targets: [target, numberedTarget], candidates: [numbered]) == 0, "Unique owner")
+check(Matcher.match(0, targets: [target], candidates: [nil, .init(productID: 2838)]) == nil, "Product alone")
+for conflict in [Matcher.Target(vendorNumber: 1138, productNumber: 2838, serialNumber: 222),
+                 Matcher.Target(vendorNumber: 4268, productNumber: 2838, serialNumber: 111),
+                 Matcher.Target(vendorNumber: 1138, productNumber: 61753, serialNumber: 111)] {
+    check(Matcher.match(0, targets: [conflict], candidates: [numbered]) == nil, "Conflicting identity")
+}
+
+let transactions = DDCTransactions()
+await transactions.acquire(1)
+let waiting = Task { await transactions.acquire(1); return ContinuousClock.now }
+await transactions.acquire(2)
+await transactions.finish(2)
+let releasedAt = ContinuousClock.now
+await transactions.finish(1)
+check(await waiting.value - releasedAt >= .milliseconds(50), "Shared service observes quiet period")
+await transactions.finish(1)
 
 check(AwakeInterval.allCases.map { $0.seconds } == [0,300,600,900,1800,3600,7200,18000], "Presets")
 var requests = [TimeInterval]()
@@ -53,24 +110,37 @@ awake.start(.hour)
 check(releases == [1] && requests.last == 3600, "Replace session")
 allowRelease = false
 awake.start(.five)
-check(awake.error != nil && awake.interval == .hour && requests.count == 2, "Avoid duplicate assertions")
+check(awake.error != nil && awake.interval == .hour && requests.count == 3, "Preserve session if both releases fail")
 allowRelease = true
 awake.toggle()
-check(!awake.active && awake.error == nil && releases == [1,2], "Stop and clear error")
+check(!awake.active && awake.error == nil && releases == [1,3,2], "Stop and clear error")
 awake.toggle()
 check(awake.interval == .indefinitely, "No remembered timeout")
 awake.stop()
 let denied = KeepAwake(power: PowerRequest(acquire: { _ in nil }, release: { _ in false }))
 denied.toggle()
 check(!denied.active && denied.error != nil, "Acquisition failure")
+var acquired = false
+var stopped = false
+let replacement = KeepAwake(power: PowerRequest(acquire: { _ in
+    if acquired { return nil }
+    acquired = true
+    return 42
+}, release: { _ in stopped = true; return true }))
+replacement.start(.hour)
+replacement.start(.ten)
+check(replacement.active && replacement.interval == .hour && !stopped && replacement.error != nil,
+      "Failed acquisition preserves active session")
+replacement.stop()
+check(stopped && !replacement.active, "Original session remains releasable")
 let timer = KeepAwake(power: power, secondsFor: { $0 == .indefinitely ? 0 : 0.02 })
 timer.start(.five)
 try await Task.sleep(for: .milliseconds(100))
-check(!timer.active && releases.last == 4, "Automatic expiry")
+check(!timer.active && releases.last == 5, "Automatic expiry")
 timer.start(.ten)
 timer.start()
 try await Task.sleep(for: .milliseconds(100))
-check(timer.active && releases.last == 5, "Cancelled expiry cannot stop replacement")
+check(timer.active && releases.last == 6, "Cancelled expiry cannot stop replacement")
 timer.stop()
-check(releases == [1,2,3,4,5,6], "Release once per assertion")
+check(releases == [1,3,2,4,5,6,7], "Release once per assertion")
 print("Passed: \(count)")

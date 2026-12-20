@@ -13,6 +13,7 @@ final class Controls: NSObject, ObservableObject {
     @Published var login = SMAppService.mainApp.status == .enabled
     @Published var loginError = ""
     @Published var indicator = ""
+    private var indicatorRevision = 0
     private var clearIndicator: Task<Void, Never>?
     private var recovery: Task<Void, Never>?
     private var reload: Task<Void, Never>?
@@ -120,7 +121,9 @@ final class Controls: NSObject, ObservableObject {
     func opened() {
         updateOutput()
         checkAccess()
-        login = SMAppService.mainApp.status == .enabled
+        let status = SMAppService.mainApp.status
+        login = status == .enabled
+        loginError = status == .requiresApproval ? "Allow TwinDial in Login Items." : ""
         for item in panels { item.refresh() }
     }
 
@@ -178,18 +181,26 @@ final class Controls: NSObject, ObservableObject {
         if action.isBrightness {
             let mouse = NSEvent.mouseLocation
             guard let panel = panels.first(where: { $0.screen?.frame.contains(mouse) == true }) else { return false }
-            panel.adjust(step)
-            flash(panel.route == .probing ? "…" : "☀ \(Int((panel.brightness * 100).rounded()))%")
+            panel.adjust(step, feedback: feedback("☀"))
         } else {
             guard let current = AudioOutputInfo.currentDefaultOutput(), current.transport != .other,
                   let index = Dial.audioIndex(current.name, names: panels.map(\.name)),
-                  let level = panels[index].volume else { return false }
+                  panels[index].volume != nil else { return false }
             let panel = panels[index]
-            if action == .muteToggle { panel.toggleMute() }
-            else { panel.setSound(level + step) }
-            flash("♪ \(Int(((panel.volume ?? 0) * 100).rounded()))%")
+            if action == .muteToggle { panel.mute(feedback: feedback("♪")) }
+            else { panel.adjustSound(step, feedback: feedback("♪")) }
         }
         return true
+    }
+
+    private func feedback(_ symbol: String) -> (Float?) -> Void {
+        indicatorRevision += 1
+        let revision = indicatorRevision
+        flash("…")
+        return { [weak self] value in
+            guard let self, self.indicatorRevision == revision else { return }
+            self.flash(value.map { "\(symbol) \(Int(($0 * 100).rounded()))%" } ?? "\(symbol) ?")
+        }
     }
 
     func flash(_ text: String) {

@@ -5,9 +5,27 @@
 Brightness and speaker volume for external displays, from the macOS menu bar.
 Designed for an Apple silicon Mac with an Acer X27U and a Dell E2422HS in extended mode.
 
+[Download TwinDial 0.3.1 for Apple silicon](https://github.com/MNeroba/TwinDial/releases/download/v0.3.1/TwinDial-0.3.1-macos-arm64.zip) · [Release notes and checksum](https://github.com/MNeroba/TwinDial/releases/tag/v0.3.1)
+
+## Changes in 0.3.1
+
+- Build 7 adds a workaround for the Dell E2422HS over DisplayPort through a Thunderbolt dock. After a DDC null reply, TwinDial tries sending the same request twice, 50 ms apart, before reading. A validated paired response enables paired absolute brightness and volume writes for that connection. Refresh starts with ordinary requests again.
+- Each new series of brightness or volume key presses starts with a live hardware reading when hardware control is active. The menu bar shows an ellipsis while waiting for confirmation. A failed read cancels the relative change. A fine step moves at least one hardware unit.
+- DDC requires a unique match between the display and its service. Conflicting identifiers or indistinguishable monitors can leave only native HDR or software dimming available. Connections to the same service share a transaction queue across reconnects.
+- If HDR brightness does not reach the requested level after three checks, TwinDial switches to DDC or software dimming. The next key press uses the new route.
+- A failed timer replacement preserves the previous Keep Awake session. The installer cleans up failed checks and keeps recovery files if it cannot complete a rollback.
+
 ## Install
 
-Requires macOS 14 or newer on Apple silicon. Building from source needs Xcode 16 or newer with Swift 6. No package downloads.
+Requires macOS 14 or newer on Apple silicon.
+
+### Prebuilt app
+
+Download the ZIP above, quit any running copy of TwinDial, extract the archive and move `TwinDial.app` to `/Applications`. Launch it from there. The app is ad hoc signed and has not been notarized. macOS may block the downloaded build. You can also build from source.
+
+### Build from source
+
+You need Xcode 16 or newer with Swift 6. The build downloads no additional packages.
 
 Clone the repository or extract the full source archive. In Terminal, open the TwinDial directory containing `build.sh` and run the following commands as your usual macOS user.
 
@@ -48,13 +66,13 @@ Speaker volume is probed separately (VCP 0x62). If unavailable, enable DDC/CI in
 
 TwinDial checks the media key listener every 30 seconds. Audio output changes update the menu through CoreAudio. A wake or reconnect during a write triggers a fresh probe once the writes finish. A failed brightness write restores the last confirmed value. If native HDR control fails, TwinDial checks DDC and software dimming instead. Refresh retries the native route. Failed writes are never replayed on another display.
 
-DDC recovery uses bounded delays of 1, 3 and 9 seconds. Refresh starts a new attempt. To inspect display recovery and media key status in Terminal, run the following command.
+DDC recovery uses bounded delays of 1, 3 and 9 seconds, including when only the initial volume read failed. Refresh starts a new attempt. To inspect display recovery and media key status in Terminal, run the following command.
 
 ```sh
 log show --last 15m --info --predicate 'subsystem == "lv.mneroba.TwinDial"'
 ```
 
-The test suite includes simulated transport failures. GitHub Actions runs tests, builds the app and checks the package on macOS without installing it.
+Run `bash test.sh` for simulated monitor changes, transport failures, power requests and installer rollback tests in temporary directories. Run `bash build.sh && bash Install.command --check` to verify the signed archive without installing or launching the app. GitHub Actions runs tests, builds the app and checks the package on macOS without installing it.
 
 ## Limitations
 

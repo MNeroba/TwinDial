@@ -7,9 +7,7 @@ import Foundation
 /// runs over), and the display node next to it (`AppleCLCD2`) carries the panel's EDID-derived
 /// `ProductAttributes` (manufacturer, product id, serial). Matching the CG display to a service *by
 /// enumeration order* silently controls the wrong monitor whenever IOKit and Core Graphics disagree
-/// on ordering (dock re-plugs, mixed HDMI/DP, identical models) — so we score every candidate
-/// against the CG display's vendor/product/serial and pick the best, falling back to order only
-/// when no candidate carries identity attributes (some TVs/adapters strip them).
+/// on ordering. Require a unique match in both directions.
 public enum DDCServiceMatcher {
     /// The identity attributes an IORegistry display-service candidate advertises
     /// (`DisplayAttributes` → `ProductAttributes` on the AppleCLCD2 node). All optional: real-world
@@ -57,32 +55,36 @@ public enum DDCServiceMatcher {
         return letters.reduce(0) { ($0 << 5) | (Int($1.value) - 64) }
     }
 
-    /// Match strength of one candidate: serial (4) dominates product (2) dominates vendor (1), so a
-    /// serial match can never be outvoted by the weaker signals — mirroring how EDID identity is
-    /// trusted elsewhere (`IdentityScorer`). A field only scores when *both* sides know it and it's
-    /// non-zero (CG reports 0 for unknown; EDID serials of 0 are "not programmed").
-    public static func score(_ candidate: Candidate, against target: Target) -> Int {
-        var total = 0
-        let candidateVendor = candidate.legacyManufacturerID
+    /// Unknown fields carry no evidence. Any known conflict rules out the pair.
+    /// Require at least two matching fields (a product code alone is vendor-local).
+    static func score(_ candidate: Candidate, against target: Target) -> Int {
+        let vendor = candidate.legacyManufacturerID.flatMap { $0 == 0 ? nil : $0 }
             ?? candidate.manufacturerID.flatMap(vendorNumber(fromPNP:))
-        if let vendor = candidateVendor, vendor != 0, vendor == target.vendorNumber { total += 1 }
-        if let product = candidate.productID, product != 0, product == target.productNumber { total += 2 }
-        if let serial = candidate.serialNumber, serial != 0, serial == target.serialNumber { total += 4 }
-        return total
+        let fields = [(vendor, target.vendorNumber, 1),
+                      (candidate.productID, target.productNumber, 2),
+                      (candidate.serialNumber, target.serialNumber, 4)]
+        var score = 0
+        for (field, expected, weight) in fields {
+            guard let field, field != 0, expected != 0 else { continue }
+            guard field == expected else { return 0 }
+            score += weight
+        }
+        return score.nonzeroBitCount >= 2 ? score : 0
     }
 
-    /// Picks the candidate index to bind. Highest positive score wins; when nothing scores (no
-    /// attributes anywhere, or a genuinely foreign display) or the best score is tied — e.g. two
-    /// *identical* monitors with unprogrammed serials — prefer `fallbackIndex` (the order-based
-    /// guess) if it's among the tied best, else the first best. Always returns a valid index into
-    /// a non-empty array; nil only when `candidates` is empty.
-    public static func bestIndex(of candidates: [Candidate?], against target: Target,
-                                 fallbackIndex: Int) -> Int? {
-        guard !candidates.isEmpty else { return nil }
-        let clampedFallback = min(max(fallbackIndex, 0), candidates.count - 1)
-        let scores = candidates.map { $0.map { score($0, against: target) } ?? 0 }
-        guard let best = scores.max(), best > 0 else { return clampedFallback }
-        let winners = scores.indices.filter { scores[$0] == best }
-        return winners.contains(clampedFallback) ? clampedFallback : winners[0]
+    private static func uniqueBest(_ scores: [Int]) -> Int? {
+        guard let best = scores.max(), best > 0, let index = scores.firstIndex(of: best),
+              index == scores.lastIndex(of: best) else { return nil }
+        return index
+    }
+
+    static func match(_ index: Int, targets: [Target], candidates: [Candidate?]) -> Int? {
+        guard targets.indices.contains(index) else { return nil }
+        let scores = candidates.map { candidate in
+            candidate.map { score($0, against: targets[index]) } ?? 0
+        }
+        guard let winner = uniqueBest(scores), let candidate = candidates[winner],
+              uniqueBest(targets.map { score(candidate, against: $0) }) == index else { return nil }
+        return winner
     }
 }

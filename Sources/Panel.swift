@@ -13,26 +13,54 @@ final class Panel: ObservableObject, Identifiable {
     @Published private(set) var checkingSound = true
     @Published private(set) var error = ""
     @Published private(set) var hdr = false
+    // IORegistry can change between two panels' discovery walks. Check ownership
+    // again when publishing on the main actor, even after a unique snapshot match.
+    private static let owners = NSMapTable<NSNumber, Panel>.strongToWeakObjects()
     private var bus: ExternalDisplayDDC?
-    private var bMax = 100, vMax = 100
+
+    private enum Change {
+        case absolute(Float), step(Float), mute
+    }
+
+    /// One writer per feature. Relative changes wait for a live value, while a slider
+    /// position supersedes earlier input, including a read that is still in flight.
+    @MainActor private final class Level {
+        let feature: ExternalDisplayDDC.Feature
+        var maximum = 100
+        var confirmed: Float = 1
+        var changes: [Change] = []
+        var hasAbsoluteTarget: Bool {
+            if case .absolute = changes.first { return true }
+            return false
+        }
+        var revision = 0
+        var attempts = 0
+        var writer: Task<Void, Never>?
+        var feedback: ((Float?) -> Void)?
+
+        init(_ feature: ExternalDisplayDDC.Feature) { self.feature = feature }
+
+        func cancel() {
+            writer?.cancel()
+            writer = nil
+            changes.removeAll()
+            feedback = nil
+        }
+    }
+
+    private let light = Level(.brightness)
+    private let sound = Level(.volume)
     private var savedVolume: Float?
+    private var lastService: UInt64?
     private var overlay: NSWindow?
     private var probe: Task<Void, Never>?
-    private var lightWriter: Task<Void, Never>?
-    private var audioWriter: Task<Void, Never>?
-    private var lightRevision = 0, audioRevision = 0
     private var generation = 0
     private var active = true
     private let log = Logger(subsystem: "lv.mneroba.TwinDial", category: "Display")
-    private var confirmedLight: Float = 1
     private var deferredRebind = false
     private var skipNative = false
-    private var hadVolume = false
-    private var hadDDC = false
     private var retry: Task<Void, Never>?
-    private var attempts = 0
     private let retryDelays: [Duration]
-    private var pendingStep: Float = 0
 
     init(id: CGDirectDisplayID, name: String,
          retryDelays: [Duration] = [.seconds(1), .seconds(3), .seconds(9)]) {
@@ -48,9 +76,22 @@ final class Panel: ObservableObject, Identifiable {
         retry?.cancel()
         generation += 1
         probe?.cancel()
-        lightWriter?.cancel()
-        audioWriter?.cancel()
+        light.cancel()
+        sound.cancel()
+        bus = nil
         hideOverlay()
+    }
+
+    private func bind(_ device: ExternalDisplayDDC?) -> ExternalDisplayDDC? {
+        guard let device, device.isBound else { return nil }
+        let key = NSNumber(value: device.registryEntryID)
+        if let owner = Self.owners.object(forKey: key), owner !== self,
+           owner.bus?.registryEntryID == device.registryEntryID {
+            log.error("DDC service already belongs to another display")
+            return nil
+        }
+        Self.owners.setObject(self, forKey: key)
+        return device
     }
 
     private func hideOverlay() {
@@ -77,36 +118,40 @@ final class Panel: ObservableObject, Identifiable {
         overlay?.orderFrontRegardless()
     }
 
-    private func recover() {
-        guard active, retry == nil, attempts < retryDelays.count else { return }
-        let delay = retryDelays[attempts]
-        attempts += 1
-        log.notice("Scheduling display recovery attempt \(self.attempts)")
+    private func recover(_ missing: [Level]) {
+        guard active, retry == nil, let index = missing.map(\.attempts).min(),
+              index < retryDelays.count else { return }
+        let delay = retryDelays[index]
+        log.notice("Scheduling display recovery attempt \(index + 1)")
         retry = Task { [weak self] in
             do { try await Task.sleep(for: delay) } catch { return }
             guard let self, !Task.isCancelled else { return }
             self.retry = nil
+            for level in missing { level.attempts += 1 }
             self.refresh(rebind: true, automatic: true)
-        }
-    }
-
-    private func writerFinished() {
-        if deferredRebind && lightWriter == nil && audioWriter == nil {
-            deferredRebind = false
-            refresh(rebind: true, automatic: true)
         }
     }
 
     func refresh(rebind: Bool = false, automatic: Bool = false) {
         guard active else { return }
         if let overlay, let screen { overlay.setFrame(screen.frame, display: false) }
+        let rebind = rebind || bus?.isBound == false
         let nowHDR = native.isHDREnabled(for: id)
         let changed = hdr != nowHDR
         if changed || (rebind && !automatic) {
             skipNative = false
-            attempts = 0
+            light.attempts = 0
+            sound.attempts = 0
+            retry?.cancel()
+            retry = nil
         }
-        if !changed && (lightWriter != nil || audioWriter != nil) {
+        if !changed && (light.writer != nil || sound.writer != nil) {
+            if rebind && !automatic {
+                // A wake or topology change invalidates queued input. Let any
+                // already-issued I/O finish before replacing the binding.
+                light.writer?.cancel()
+                sound.writer?.cancel()
+            }
             deferredRebind = deferredRebind || rebind
             return
         }
@@ -117,34 +162,38 @@ final class Panel: ObservableObject, Identifiable {
         generation += 1
         let token = generation
         probe?.cancel()
+        let previous = route
         if changed || rebind {
-            lightWriter?.cancel()
-            audioWriter?.cancel()
-            lightWriter = nil
-            audioWriter = nil
+            light.cancel()
+            sound.cancel()
             bus = nil
             volume = nil
+            route = .probing
         }
         hdr = nowHDR
         error = ""
         checkingSound = true
-        let previous = route
-        if changed || rebind { route = .probing }
-        let lightStart = lightRevision, audioStart = audioRevision
+        let lightStart = light.revision, audioStart = sound.revision
         let display = id, control = native, existing = bus
         let tryNative = nowHDR && !skipNative && control.isAvailable
         probe = Task {
-            let (device, level) = await Task.detached(priority: .userInitiated) {
+            let (candidate, level) = await Task.detached(priority: .userInitiated) {
                 let ddc = existing?.isBound == true ? existing : ExternalDisplayDDC(displayID: display)
                 let value = tryNative && control.canChangeBrightness(for: display) ? control.brightness(for: display) : nil
                 return (ddc, value)
             }.value
             guard token == generation else { return }
+            let device = bind(candidate)
+            if lastService != device?.registryEntryID {
+                savedVolume = nil
+                lastService = device?.registryEntryID
+            }
             bus = device
             let useNative = Route.choose(hdr: nowHDR, adjustable: level != nil, native: level, ddc: false) == .hdr
             let hardware = useNative ? nil : Dial.reading(await device?.read(.brightness))
             guard token == generation else { return }
-            if lightStart == lightRevision {
+            var missing: [Level] = []
+            if lightStart == light.revision {
                 if useNative, let level {
                     route = .hdr
                     brightness = level
@@ -152,144 +201,204 @@ final class Panel: ObservableObject, Identifiable {
                 } else if let hardware {
                     route = .ddc
                     brightness = hardware.0
-                    bMax = hardware.1
+                    light.maximum = hardware.1
                     hideOverlay()
                 } else {
                     route = .dim
                     if previous != .dim && overlay == nil { brightness = 1 }
                     dim(brightness)
+                    missing.append(light)
                 }
-                confirmedLight = brightness
-                if route == .ddc { hadDDC = true }
-                if pendingStep != 0 {
-                    let step = pendingStep
-                    pendingStep = 0
-                    adjust(step)
+                light.confirmed = brightness
+                if route != .dim { light.attempts = 0 }
+                if !light.changes.isEmpty { startWriter(light) }
+            }
+            let audio = Dial.reading(await device?.read(.volume))
+            guard token == generation else { return }
+            if audioStart == sound.revision {
+                volume = audio?.0
+                if let audio {
+                    sound.maximum = audio.1
+                    sound.confirmed = audio.0
+                    sound.attempts = 0
+                } else {
+                    missing.append(sound)
                 }
-            }
-            let sound = Dial.reading(await device?.read(.volume))
-            guard token == generation else { return }
-            if audioStart == audioRevision {
-                volume = sound?.0
-                vMax = sound?.1 ?? 100
-            }
-            let failures = await device?.consecutiveIOFailures ?? 0
-            guard token == generation else { return }
-            if sound != nil { hadVolume = true }
-            let lost = (hadVolume && sound == nil) || (hadDDC && route == .dim)
-            if lost || failures >= 3 || (rebind && attempts == 0 && (device == nil || route == .dim)) {
-                recover()
-            } else if retry == nil {
-                attempts = 0
             }
             checkingSound = false
             probe = nil
+            recover(missing)
         }
     }
 
-    func adjust(_ step: Float) {
-        if native.isHDREnabled(for: id) != hdr { refresh(rebind: true) }
-        guard route != .probing else {
-            pendingStep = max(-1, min(1, pendingStep + step))
+    func adjust(_ step: Float, feedback: ((Float?) -> Void)? = nil) {
+        enqueue(.step(step), for: light, feedback: feedback)
+    }
+
+    func adjustSound(_ step: Float, feedback: ((Float?) -> Void)? = nil) {
+        enqueue(.step(step), for: sound, feedback: feedback)
+    }
+
+    func toggleMute() { mute(feedback: nil) }
+    func mute(feedback: ((Float?) -> Void)?) { enqueue(.mute, for: sound, feedback: feedback) }
+    func setSound(_ value: Float) { enqueue(.absolute(value), for: sound) }
+    func setLight(_ value: Float) { enqueue(.absolute(value), for: light) }
+
+    private func enqueue(_ change: Change, for level: Level, feedback: ((Float?) -> Void)? = nil) {
+        guard active, !deferredRebind else { return }
+        if level === light {
+            if native.isHDREnabled(for: id) != hdr { refresh(rebind: true) }
+        } else if volume == nil || bus == nil { return }
+        if case .absolute(let value) = change {
+            if level === light && route == .probing { return }
+            level.changes.removeAll()
+            publish(Dial.clamp(value), for: level)
+        }
+        level.changes.append(change)
+        level.feedback = feedback
+        error = ""
+        if level === light && route == .probing { return }
+        startWriter(level)
+    }
+
+    private func publish(_ value: Float, for level: Level) {
+        if level === light { brightness = value } else { volume = value }
+    }
+
+    private func target(for level: Level, hardware: Bool) -> Float {
+        var value = level.confirmed
+        for change in level.changes {
+            switch change {
+            case .absolute(let position): value = Dial.clamp(position)
+            case .step(let delta):
+                let minimum: Float = hardware ? 1 / Float(level.maximum) : 0
+                let step = max(abs(delta), minimum)
+                if delta != 0 { value = Dial.clamp(value + (delta < 0 ? -step : step)) }
+            case .mute:
+                if value > 0 { savedVolume = value; value = 0 }
+                else { value = savedVolume ?? 0.15 }
+            }
+        }
+        level.changes.removeAll(keepingCapacity: true)
+        return value
+    }
+
+    private func startWriter(_ level: Level) {
+        level.revision += 1
+        guard level.writer == nil else { return }
+        if level === light && route == .dim {
+            brightness = target(for: light, hardware: false)
+            light.confirmed = brightness
+            dim(brightness)
+            light.feedback?(brightness)
+            light.feedback = nil
             return
         }
-        var base = brightness
-        if route == .hdr && lightWriter == nil, let live = native.brightness(for: id),
-           live.isFinite, (0...1).contains(live) { base = live }
-        setLight(base + step)
-    }
-
-    func setLight(_ value: Float) {
-        guard active, route != .probing else { return }
-        if native.isHDREnabled(for: id) != hdr { refresh(rebind: true); return }
-        lightRevision += 1
-        brightness = Dial.clamp(value)
-        error = ""
-        if route == .dim { confirmedLight = brightness; dim(brightness); return }
-        guard lightWriter == nil else { return }
-        let token = generation, display = id, control = native
-        lightWriter = Task {
-            defer {
-                if token == generation {
-                    lightWriter = nil
-                    writerFinished()
-                }
-            }
-            while active && token == generation {
-                let revision = lightRevision, target = brightness
-                let actual: Float?
-                if route == .hdr {
-                    actual = await Task.detached(priority: .userInitiated) {
-                        guard control.isHDREnabled(for: display), control.canChangeBrightness(for: display),
-                              control.setBrightness(target, for: display) else { return nil as Float? }
-                        try? await Task.sleep(nanoseconds: 45_000_000)
-                        return control.brightness(for: display)
-                    }.value
-                } else {
-                    let ok = await bus?.write(.brightness, Int((target * Float(bMax)).rounded()))
-                    guard token == generation else { return }
-                    if revision != lightRevision { continue }
-                    actual = ok == true ? Dial.reading(await bus?.read(.brightness))?.0 : nil
-                }
-                guard token == generation else { return }
-                if revision != lightRevision { continue }
-                if let actual, actual.isFinite, (0...1).contains(actual) {
-                    confirmedLight = actual
-                    brightness = actual
-                    if abs(actual - target) > 0.035 { error = "Display returned a different brightness." }
-                } else {
-                    brightness = confirmedLight
-                    log.error("Brightness write unconfirmed on \(self.route.rawValue, privacy: .public)")
-                    if route == .hdr {
-                        skipNative = true
-                        deferredRebind = true
-                    } else {
-                        error = "Brightness unconfirmed. Last known level shown."
-                        recover()
-                    }
-                }
-                break
+        let token = generation
+        level.writer = Task {
+            await drive(level, token: token)
+            guard token == generation else { return }
+            level.writer = nil
+            if deferredRebind && light.writer == nil && sound.writer == nil {
+                refresh(rebind: true, automatic: true)
             }
         }
     }
 
-    func toggleMute() {
-        guard let current = volume else { return }
-        if current > 0 { savedVolume = current; setSound(0) }
-        else { setSound(savedVolume ?? 0.15) }
+    private func drive(_ level: Level, token: Int) async {
+        guard token == generation, !Task.isCancelled else { return }
+        let useNative = level === light && route == .hdr
+        let device = bus
+        // Every new key burst starts from hardware. A failed read must never turn
+        // Volume Down into an absolute write based on an old, possibly louder level.
+        if !level.hasAbsoluteTarget {
+            let live: (Float, Int)?
+            if useNative {
+                let control = native, display = id
+                live = await Task.detached(priority: .userInitiated) {
+                    control.brightness(for: display).map { ($0, 1) }
+                }.value
+            } else {
+                live = Dial.reading(await device?.read(level.feature))
+            }
+            guard token == generation, !Task.isCancelled else { return }
+            if let live, live.0.isFinite, (0...1).contains(live.0) {
+                level.confirmed = live.0
+                level.maximum = live.1
+            } else if !level.hasAbsoluteTarget {
+                fail(level, native: useNative)
+                return
+            }
+        }
+
+        while token == generation && !Task.isCancelled && !level.changes.isEmpty {
+            let requested = target(for: level, hardware: !useNative)
+            publish(requested, for: level)
+            let actual: Float?
+            if useNative {
+                let tolerance = min(0.035, max(0.005, abs(requested - level.confirmed) / 2))
+                actual = await Self.writeNative(native, display: id, target: requested, tolerance: tolerance)
+            } else {
+                let units = Int((requested * Float(level.maximum)).rounded())
+                let ok = await device?.write(level.feature, units)
+                guard token == generation, !Task.isCancelled else { return }
+                if level.hasAbsoluteTarget { continue }
+                let reply = ok == true ? Dial.reading(await device?.read(level.feature)) : nil
+                guard token == generation, !Task.isCancelled else { return }
+                if let reply { level.maximum = reply.1 }
+                actual = reply?.0
+            }
+            guard token == generation, !Task.isCancelled else { return }
+            if level.hasAbsoluteTarget { continue }
+            guard let actual, actual.isFinite, (0...1).contains(actual) else {
+                fail(level, native: useNative)
+                return
+            }
+            level.confirmed = actual
+            if level.changes.isEmpty {
+                publish(actual, for: level)
+                let tolerance = useNative ? 0.035 : max(0.035, 0.5 / Float(level.maximum))
+                if abs(actual - requested) > tolerance {
+                    error = level === light ? "Display returned a different brightness." : "Display returned a different volume."
+                }
+                level.feedback?(actual)
+                level.feedback = nil
+            }
+        }
     }
 
-    func setSound(_ value: Float) {
-        guard active, volume != nil, let bus else { return }
-        audioRevision += 1
-        volume = Dial.clamp(value)
-        error = ""
-        guard audioWriter == nil else { return }
-        let token = generation
-        audioWriter = Task {
-            defer {
-                if token == generation {
-                    audioWriter = nil
-                    writerFinished()
-                }
-            }
-            while active && token == generation, let level = volume {
-                let revision = audioRevision
-                let ok = await bus.write(.volume, Int((level * Float(vMax)).rounded()))
-                guard token == generation else { return }
-                if revision != audioRevision { continue }
-                let actual = ok ? Dial.reading(await bus.read(.volume))?.0 : nil
-                guard token == generation else { return }
-                if revision != audioRevision { continue }
-                volume = actual
-                if actual == nil {
-                    error = "Volume unavailable. Check DDC/CI."
-                    log.error("Volume write unconfirmed")
-                    recover()
-                }
-                else if abs((actual ?? 0) - level) > 0.035 { error = "Display returned a different volume." }
-                break
-            }
+    // Allow a slow HDR transition to settle before treating an acknowledged but
+    // ineffective write as unavailable. Never replay a target on the fallback route.
+    private nonisolated static func writeNative(_ control: DisplayServicesBrightnessProvider,
+                                               display: UInt32, target: Float, tolerance: Float) async -> Float? {
+        guard !Task.isCancelled, control.isHDREnabled(for: display),
+              control.canChangeBrightness(for: display), control.setBrightness(target, for: display) else { return nil }
+        for delay in [45, 100, 160] {
+            do { try await Task.sleep(for: .milliseconds(delay)) } catch { return nil }
+            guard control.isHDREnabled(for: display) else { return nil }
+            if let value = control.brightness(for: display), (0...1).contains(value),
+               abs(value - target) <= tolerance { return value }
+        }
+        return nil
+    }
+
+    private func fail(_ level: Level, native: Bool) {
+        level.changes.removeAll()
+        level.feedback?(nil)
+        level.feedback = nil
+        if level === light {
+            brightness = light.confirmed
+            error = "Brightness unconfirmed. Last known level shown."
+        } else {
+            volume = nil
+            error = "Volume unavailable. Check DDC/CI."
+        }
+        log.error("Level unconfirmed: \(self.error, privacy: .public)")
+        if native {
+            skipNative = true
+            deferredRebind = true
+        } else {
+            recover([level])
         }
     }
 }

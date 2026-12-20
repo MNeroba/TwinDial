@@ -6,3 +6,4 @@ swiftc -swift-version 6 -module-cache-path .build/cache Sources/{KeepAwake,Polic
 .build/tests
 swiftc -parse-as-library -swift-version 6 -module-cache-path .build/cache Sources/{Panel,Policy}.swift Tests/Recovery.swift -o .build/recovery
 .build/recovery
+bash Tests/Installer.sh

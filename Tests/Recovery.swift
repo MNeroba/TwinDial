@@ -3,10 +3,10 @@ import AppKit
 // Compile the real Panel against deterministic display providers. No monitor writes.
 struct DisplayServicesBrightnessProvider: Sendable {
     let isAvailable = true
-    func isHDREnabled(for id: UInt32) -> Bool { id == 2 }
+    func isHDREnabled(for id: UInt32) -> Bool { id == 2 || id == 4 }
     func canChangeBrightness(for id: UInt32) -> Bool { true }
     func brightness(for id: UInt32) -> Float? { 0.6 }
-    func setBrightness(_ value: Float, for id: UInt32) -> Bool { false }
+    func setBrightness(_ value: Float, for id: UInt32) -> Bool { id == 4 }
 }
 
 actor Transport {
@@ -14,11 +14,36 @@ actor Transport {
     var ids = [UInt32: Set<UUID>]()
     var writing = false
     var blocked: CheckedContinuation<Void, Never>?
-    func read(id: UInt32, connection: UUID) -> (Int, Int)? {
+    typealias Feature = ExternalDisplayDDC.Feature
+    var levels: [Feature: Int] = [.brightness: 80, .volume: 80]
+    var writes: [Int] = []
+    var rejectRead = false
+    var blockNext = false
+    func external(_ feature: Feature, _ value: Int) { levels[feature] = value }
+    func failNext() { rejectRead = true }
+    func pauseNext() { blockNext = true }
+    var paused: Bool { blocked != nil }
+
+    func read(id: UInt32, connection: UUID, feature: Feature) async -> (Int, Int)? {
         ids[id, default: []].insert(connection)
-        return id == 3 ? nil : (50, 100)
+        if id == 3 { return nil }
+        if id == 5 && feature == .volume && count(id) < 3 { return nil }
+        if id == 6 || id == 7 {
+            if blockNext {
+                blockNext = false
+                await withCheckedContinuation { blocked = $0 }
+            }
+            if rejectRead { rejectRead = false; return nil }
+            return (levels[feature]!, id == 7 ? 10 : 100)
+        }
+        return (50, 100)
     }
-    func write(_ id: UInt32) async -> Bool {
+    func write(_ id: UInt32, feature: Feature, value: Int) async -> Bool {
+        if id == 6 || id == 7 {
+            writes.append(value)
+            levels[feature] = value
+            return true
+        }
         if id == 1 && !writing {
             writing = true
             await withCheckedContinuation { blocked = $0 }
@@ -35,15 +60,15 @@ actor Transport {
 actor ExternalDisplayDDC {
     enum Feature { case brightness, volume }
     nonisolated let isBound = true
-    var consecutiveIOFailures: Int { id == 3 ? 5 : 0 }
+    nonisolated var registryEntryID: UInt64 { id == 8 ? 6 : UInt64(id) }
     let id: UInt32
     let connection = UUID()
     init?(displayID: UInt32) { id = displayID }
     func read(_ feature: Feature) async -> (current: Int, max: Int)? {
-        await Transport.shared.read(id: id, connection: connection)
+        await Transport.shared.read(id: id, connection: connection, feature: feature)
     }
     func write(_ feature: Feature, _ value: Int) async -> Bool {
-        await Transport.shared.write(id)
+        await Transport.shared.write(id, feature: feature, value: value)
     }
 }
 
@@ -97,6 +122,99 @@ struct RecoveryTests {
         let attempts = await wire.count(3)
         precondition(attempts == 3 && dead.route == .dim && dead.volume == nil)
         dead.retire()
+        let inert = Panel(id: 4, name: "HDR no effect", retryDelays: delays)
+        inert.refresh(rebind: true)
+        try await eventually("HDR before ineffective write") { inert.route == .hdr }
+        inert.adjust(-1.0 / 64)
+        try await eventually("acknowledged but ineffective HDR falls back") {
+            inert.route == .ddc && inert.brightness == 0.5
+        }
+        inert.retire()
+
+        let late = Panel(id: 5, name: "Late audio", retryDelays: delays)
+        late.refresh(rebind: true)
+        try await eventually("missing initial volume with working brightness") {
+            !late.checkingSound && late.volume == nil && late.route == .ddc
+        }
+        try await eventually("initial audio retries independently") {
+            await wire.count(5) == 3 && late.volume == 0.5
+        }
+        late.retire()
+
+        let live = Panel(id: 6, name: "External controls", retryDelays: delays)
+        live.refresh(rebind: true)
+        try await eventually("cached levels") { live.volume == 0.8 && live.brightness == 0.8 }
+        let duplicate = Panel(id: 8, name: "Duplicate proxy", retryDelays: [])
+        duplicate.refresh(rebind: true)
+        try await eventually("one physical proxy cannot drive two panels") {
+            duplicate.route == .dim && !duplicate.checkingSound && duplicate.volume == nil
+        }
+        duplicate.retire()
+        await wire.external(.volume, 10)
+        var confirmed: Float?
+        live.adjustSound(-1.0 / 16) { confirmed = $0 }
+        try await eventually("volume down follows external change from 80 to 10") {
+            confirmed == 0.04 && live.volume == 0.04
+        }
+        await wire.external(.brightness, 20)
+        live.adjust(-1.0 / 16) { confirmed = $0 }
+        try await eventually("brightness down follows external change") { confirmed == 0.14 }
+        await wire.external(.volume, 32)
+        live.mute { confirmed = $0 }
+        try await eventually("mute reads current volume") { confirmed == 0 }
+        live.mute { confirmed = $0 }
+        try await eventually("restore physical level") { confirmed == 0.32 }
+
+        await wire.pauseNext()
+        live.adjustSound(1.0 / 16)
+        try await eventually("live read pending") { await wire.paused }
+        live.adjustSound(1.0 / 16)
+        live.adjustSound(1.0 / 16)
+        await wire.resume()
+        try await eventually("rapid keys coalesce into one target") { live.volume == 0.51 }
+        await wire.pauseNext()
+        live.adjustSound(-1.0 / 16)
+        try await eventually("second live read pending") { await wire.paused }
+        live.setSound(0.231)
+        await wire.resume()
+        try await eventually("slider overrides in-flight keys") { live.volume == 0.23 }
+        await wire.failNext()
+        live.adjustSound(-1.0 / 16)
+        try await eventually("failed live read never uses cached level") { live.volume == nil }
+        let history = await wire.writes
+        precondition(history == [4, 14, 0, 32, 51, 23])
+        try await eventually("volume recovers after read failure") { live.volume == 0.23 }
+
+        await wire.pauseNext()
+        live.adjustSound(0.1)
+        try await eventually("read started before rebind") { await wire.paused }
+        let previousCount = await wire.count(6)
+        live.refresh(rebind: true)
+        await wire.resume()
+        try await eventually("rebind discards pending relative command") {
+            await wire.count(6) > previousCount && live.volume == 0.23
+        }
+        await wire.pauseNext()
+        live.adjustSound(0.1)
+        try await eventually("read started before retirement") { await wire.paused }
+        live.retire()
+        await wire.resume()
+        try await Task.sleep(for: .milliseconds(50))
+        let afterRetire = await wire.writes
+        precondition(afterRetire == history, "Retired panel cannot send delayed key writes")
+
+        await wire.external(.volume, 5)
+        await wire.external(.brightness, 5)
+        let small = Panel(id: 7, name: "Ten steps", retryDelays: delays)
+        small.refresh(rebind: true)
+        try await eventually("ten-step monitor") { small.volume == 0.5 }
+        var confirmedLight: Float?
+        small.adjustSound(1.0 / 64) { confirmed = $0 }
+        small.adjust(-1.0 / 64) { confirmedLight = $0 }
+        try await eventually("fine keys move at least one hardware unit") {
+            confirmed == 0.6 && confirmedLight == 0.4
+        }
+        small.retire()
         print("Recovery tests passed")
     }
 }

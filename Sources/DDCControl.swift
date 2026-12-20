@@ -4,14 +4,58 @@ import CoreGraphics
 import Foundation
 import IOKit
 
-/// DDC/CI control of an external display over its private `IOAVService` I2C channel (Apple Silicon).
-/// VCP feature codes follow the DDC/CI + MCCS spec: 0x10 brightness, 0x12 contrast, 0x62 audio
-/// volume, 0x60 input source. The `IOAVService*` symbols are undocumented IOKit SPI resolved with
-/// `dlsym` at runtime — so this links cleanly and is excluded from the public-API-only build, like
-/// the SkyLight lifecycle and DisplayServices brightness paths. Runs on its own actor with a FIFO
-/// bus turnstile (`lockBus`) making each multi-step transaction exclusive — the actor alone is NOT
-/// enough, since it is reentrant at the awaits inside a transaction — and uses non-blocking sleeps
-/// for the DDC inter-message delays, so the slow I2C never touches the UI.
+/// Serialize complete request/reply pairs across old and new handles for one proxy.
+/// Keep the slot occupied during the quiet period even when the caller is cancelled.
+actor DDCTransactions {
+    static let shared = DDCTransactions()
+    private var queues: [UInt64: [CheckedContinuation<Void, Never>]] = [:]
+
+    func acquire(_ id: UInt64) async {
+        if queues[id] == nil {
+            queues[id] = []
+            return
+        }
+        await withCheckedContinuation { queues[id, default: []].append($0) }
+    }
+
+    func finish(_ id: UInt64) {
+        Task {
+            try? await Task.sleep(for: .milliseconds(50))
+            if queues[id]?.isEmpty == true {
+                queues[id] = nil
+            } else {
+                queues[id]?.removeFirst().resume()
+            }
+        }
+    }
+}
+
+/// On an E2422HS connected through a Thunderbolt dock, the first packet after
+/// a read can be ignored. Probe with Get VCP only. Never infer a level from
+/// the stale bytes following a DDC null reply. Reset on each new binding.
+struct DDCTransferMode {
+    private let eligible: Bool
+    private(set) var pairRequests = false
+    private(set) var pairWrites = false
+
+    init(vendor: UInt32, model: UInt32) {
+        eligible = vendor == 4268 && model == 61753 // DEL E2422HS
+    }
+
+    mutating func observe(_ bytes: [UInt8], code: UInt8, paired: Bool) -> (current: Int, max: Int)? {
+        if bytes.starts(with: [0x6e, 0x80, 0xbe]) {
+            if eligible { pairRequests = true }
+            return nil
+        }
+        let level = ExternalDisplayDDC.scanReply(in: bytes, vcp: code)
+        if paired, pairRequests, let level, level.max > 0, level.current <= level.max {
+            pairWrites = true
+        }
+        return level
+    }
+}
+
+/// DDC/CI control of an external display via the private IOAVService I2C channel.
 public actor ExternalDisplayDDC {
     public enum Feature: UInt8, Sendable {
         case brightness = 0x10
@@ -22,6 +66,7 @@ public actor ExternalDisplayDDC {
     private typealias WriteFn = @convention(c) (AnyObject, UInt32, UInt32, UnsafePointer<UInt8>?, UInt32) -> Int32
     private typealias ReadFn = @convention(c) (AnyObject, UInt32, UInt32, UnsafeMutablePointer<UInt8>?, UInt32) -> Int32
 
+    private var mode: DDCTransferMode
     private let service: AnyObject
     private let writeFn: WriteFn
     private let readFn: ReadFn
@@ -46,26 +91,6 @@ public actor ExternalDisplayDDC {
         IORegistryEntryInPlane(boundProxy, kIOServicePlane) != 0
     }
 
-    /// I2C calls (`IOAVServiceWriteI2C` / `ReadI2C`) that have failed in a row; any success resets
-    /// it. A transiently busy panel produces a few; a dead handle produces nothing else. Fed to
-    /// `DDCBindingPolicy` together with `isBound` — this actor only reports, the app decides.
-    public private(set) var consecutiveIOFailures = 0
-
-    /// Every I2C call goes through these two so the failure run is counted in exactly one place.
-    private func i2cWrite(_ bytes: UnsafePointer<UInt8>, _ length: UInt32,
-                          source: UInt32 = ExternalDisplayDDC.i2cSource) -> Bool {
-        noteI2C(writeFn(service, Self.i2cChip, source, bytes, length) == 0)
-    }
-
-    private func i2cRead(_ bytes: UnsafeMutablePointer<UInt8>, _ length: UInt32) -> Bool {
-        noteI2C(readFn(service, Self.i2cChip, Self.i2cSource, bytes, length) == 0)
-    }
-
-    private func noteI2C(_ ok: Bool) -> Bool {
-        consecutiveIOFailures = ok ? 0 : consecutiveIOFailures + 1
-        return ok
-    }
-
     private static let i2cChip: UInt32 = 0x37    // DDC/CI 7-bit I2C address
     private static let i2cSource: UInt32 = 0x51  // host source address (the "dataAddress" arg)
 
@@ -76,46 +101,6 @@ public actor ExternalDisplayDDC {
     private static let readRetries = 5
     private static let readReplyFirstNanos: UInt64 = 60_000_000  // 60ms on the first attempt
     private static let readReplyNanos: UInt64 = 100_000_000      // 100ms on retries
-
-    /// Minimum quiet gap between DDC transactions on the same panel. Enforced by *pacing* (sleep
-    /// only the unelapsed remainder before the next transaction) rather than a blanket sleep after
-    /// every operation — so a lone write returns as soon as the I2C call does, while back-to-back
-    /// operations still never hit the panel faster than it can digest (the desync trigger).
-    private static let interTransactionGapNanos: UInt64 = 50_000_000
-    private var lastTransactionUptime: UInt64 = 0
-
-    /// Waits out the inter-transaction gap since the last bus operation. Loops rather than sleeping
-    /// once: actors are reentrant during `Task.sleep`, so another task may transact while we sleep,
-    /// moving the deadline — a single fixed sleep would then hit the bus too early.
-    private func paceBus() async {
-        while lastTransactionUptime != 0 && !Task.isCancelled {
-            let elapsed = DispatchTime.now().uptimeNanoseconds &- lastTransactionUptime
-            if elapsed >= Self.interTransactionGapNanos { return }
-            try? await Task.sleep(nanoseconds: Self.interTransactionGapNanos - elapsed)
-        }
-    }
-
-    private func markTransaction() {
-        lastTransactionUptime = DispatchTime.now().uptimeNanoseconds
-    }
-
-    // The actor alone does NOT make a DDC transaction atomic: a read suspends between writing the
-    // request and reading the reply, and Swift actors are reentrant at suspension points — so a
-    // coalesced slider write could land on the bus inside another read's reply window, invalidating
-    // the pending reply (and reproducing the rapid-fire traffic that desyncs panels). This FIFO
-    // turnstile makes each transaction exclusive: lock around request→delay→reply, not just around
-    // individual I2C calls.
-    private var busLocked = false
-    private var busWaiters: [CheckedContinuation<Void, Never>] = []
-
-    private func lockBus() async {
-        if !busLocked { busLocked = true; return }
-        await withCheckedContinuation { busWaiters.append($0) }
-    }
-
-    private func unlockBus() {
-        if busWaiters.isEmpty { busLocked = false } else { busWaiters.removeFirst().resume() }
-    }
 
     /// Binds to the external display's IOAVService, or fails if the display is the built-in, has no
     /// AV service, or the SPI is unavailable.
@@ -132,9 +117,14 @@ public actor ExternalDisplayDDC {
         guard let svc = Self.avService(for: displayID) else { return nil }
         guard let av = create(kCFAllocatorDefault, svc) else { IOObjectRelease(svc); return nil }
         var entryID: UInt64 = 0
-        IORegistryEntryGetRegistryEntryID(svc, &entryID)
+        guard IORegistryEntryGetRegistryEntryID(svc, &entryID) == KERN_SUCCESS, entryID != 0 else {
+            IOObjectRelease(svc)
+            av.release()
+            return nil
+        }
         // `avService` hands us an owned reference; keep it (see `boundProxy`) rather than
         // releasing it here, so `isBound` can keep asking IOKit about this exact entry.
+        mode = DDCTransferMode(vendor: CGDisplayVendorNumber(displayID), model: CGDisplayModelNumber(displayID))
         boundProxy = svc
         registryEntryID = entryID
         service = av.takeRetainedValue()
@@ -164,31 +154,42 @@ public actor ExternalDisplayDDC {
     public func read(vcp code: UInt8) async -> (current: Int, max: Int)? {
         for attempt in 0..<Self.readRetries {
             guard !Task.isCancelled, isBound else { return nil }
-            await lockBus()
+            await DDCTransactions.shared.acquire(registryEntryID)
             let value = await readAttempt(code, attempt: attempt)
-            unlockBus()
+            await DDCTransactions.shared.finish(registryEntryID)
             if let value { return value }
         }
         return nil
+    }
+
+    /// The caller holds the service queue across both packets. Only absolute
+    /// brightness and speaker volume are writable, so repetition is idempotent.
+    private func send(_ packet: [UInt8], paired: Bool) async -> Bool {
+        for index in 0..<(paired ? 2 : 1) {
+            if index > 0 {
+                do { try await Task.sleep(for: .milliseconds(50)) } catch { return false }
+            }
+            guard !Task.isCancelled, isBound,
+                  writeFn(service, Self.i2cChip, Self.i2cSource, packet, UInt32(packet.count)) == 0
+            else { return false }
+        }
+        return true
     }
 
     /// One bus-exclusive Get-VCP transaction: request → reply delay → wide read → frame scan.
     /// Caller holds the bus lock, so nothing can interleave between the request and its reply.
     private func readAttempt(_ code: UInt8, attempt: Int) async -> (current: Int, max: Int)? {
         let checksum = UInt8(0x6e ^ Int(Self.i2cSource) ^ 0x82 ^ 0x01) ^ code
-        await paceBus()
-        guard !Task.isCancelled, isBound else { return nil }
-        var request: [UInt8] = [0x82, 0x01, code, checksum]
-        let wrote = i2cWrite(&request, 4)
-        markTransaction()
-        guard wrote else { return nil }  // paceBus() spaces the retry
-        try? await Task.sleep(nanoseconds: attempt == 0 ? Self.readReplyFirstNanos : Self.readReplyNanos)
-        guard !Task.isCancelled, isBound else { return nil }
+        let paired = mode.pairRequests
+        guard await send([0x82, 0x01, code, checksum], paired: paired) else { return nil }
+        // Drain an issued request even if its owner retired during the reply delay.
+        let delay = attempt == 0 ? Self.readReplyFirstNanos : Self.readReplyNanos
+        await Task { try? await Task.sleep(nanoseconds: delay) }.value
+        guard isBound else { return nil }
         var buffer = [UInt8](repeating: 0, count: Self.readWindow)
-        let readOK = i2cRead(&buffer, UInt32(Self.readWindow))
-        markTransaction()
-        guard readOK else { return nil }
-        return Self.scanReply(in: buffer, vcp: code)
+        let readOK = readFn(service, Self.i2cChip, Self.i2cSource, &buffer, UInt32(Self.readWindow)) == 0
+        guard readOK, !Task.isCancelled else { return nil }
+        return mode.observe(buffer, code: code, paired: paired)
     }
 
     /// Bytes fetched per Get-VCP reply read. The frame itself is 11; the extra window is what lets
@@ -202,6 +203,7 @@ public actor ExternalDisplayDDC {
     ///
     static func scanReply(in buffer: [UInt8], vcp code: UInt8) -> (current: Int, max: Int)? {
         guard buffer.count >= 11 else { return nil }
+        var result: (Int, Int)?
         for offset in 0...(buffer.count - 11) {
             guard buffer[offset] == 0x6e, buffer[offset + 1] == 0x88, buffer[offset + 2] == 0x02,
                   buffer[offset + 3] == 0x00, buffer[offset + 4] == code else { continue }
@@ -209,9 +211,10 @@ public actor ExternalDisplayDDC {
             guard frame.reduce(0x50 as UInt8, ^) == buffer[offset + 10] else { continue }
             let maxValue = Int(buffer[offset + 6]) << 8 | Int(buffer[offset + 7])
             let current = Int(buffer[offset + 8]) << 8 | Int(buffer[offset + 9])
-            return (current, maxValue)
+            if let result, result != (current, maxValue) { return nil }
+            result = (current, maxValue)
         }
-        return nil
+        return result
     }
 
     /// Sets a VCP feature to a value in the display's native units. Returns false if the write failed.
@@ -220,28 +223,12 @@ public actor ExternalDisplayDDC {
         await write(vcp: feature.rawValue, value)
     }
 
-    /// Raw-VCP variant of `write(_:_:)` — see `read(vcp:)`. Returns as soon as the I2C call does;
-    /// the mandatory settle time before the *next* transaction is enforced by pacing, not by
-    /// sleeping here, so a single slider tick doesn't pay 50ms of dead latency.
-    @discardableResult
     public func write(vcp code: UInt8, _ value: Int) async -> Bool {
-        await write(vcp: code, value, sourceAddress: UInt8(Self.i2cSource))
-    }
-
-    /// `write(vcp:_:)` framed from a non-standard host source address. LG's alternate input
-    /// command (VCP `0xF4`) is only honoured when sent from `0x50` instead of the usual `0x51`; the
-    /// address is both the I2C data-address argument and part of the checksum. Used only for that
-    /// one write — reads and every other control keep the standard address, and the bus turnstile
-    /// and pacing are shared, so it can't interleave with them.
-    @discardableResult
-    public func write(vcp code: UInt8, _ value: Int, sourceAddress: UInt8) async -> Bool {
-        guard isBound, Feature(rawValue: code) != nil else { return false }
-        let packet = Self.setVCPPacket(vcp: code, value: value, sourceAddress: sourceAddress)
-        await lockBus()
-        await paceBus()
-        let ok = !Task.isCancelled && isBound && i2cWrite(packet, UInt32(packet.count), source: UInt32(sourceAddress))
-        markTransaction()
-        unlockBus()
+        guard isBound, Feature(rawValue: code) != nil, (0...65535).contains(value) else { return false }
+        let packet = Self.setVCPPacket(vcp: code, value: value, sourceAddress: UInt8(Self.i2cSource))
+        await DDCTransactions.shared.acquire(registryEntryID)
+        let ok = await send(packet, paired: mode.pairWrites)
+        await DDCTransactions.shared.finish(registryEntryID)
         return ok
     }
 
@@ -261,11 +248,7 @@ public actor ExternalDisplayDDC {
     /// `ProductAttributes` (manufacturer / product id / serial) of the display node most recently
     /// seen before it — on Apple Silicon the panel's `AppleCLCD2` node precedes its AV proxy in
     /// service-plane order, so "most recent display attributes" is that proxy's panel. Each
-    /// candidate is then scored against the CG display's vendor/model/serial
-    /// (`DDCServiceMatcher`), which keeps DDC bound to the *right* monitor across dock re-plugs,
-    /// mixed HDMI/DP topologies, and IOKit-vs-CG ordering disagreements. Candidates without
-    /// attributes score zero and the old order-based choice remains the fallback, so nothing that
-    /// worked before stops working.
+    /// candidate is checked against all online externals to reject ambiguous bindings.
     private static func avService(for displayID: CGDirectDisplayID) -> io_service_t? {
         var iterator = io_iterator_t()
         guard IORegistryCreateIterator(
@@ -311,14 +294,14 @@ public actor ExternalDisplayDDC {
         }
         guard !externals.isEmpty else { return nil }
 
-        let target = DDCServiceMatcher.Target(
-            vendorNumber: Int(CGDisplayVendorNumber(displayID)),
-            productNumber: Int(CGDisplayModelNumber(displayID)),
-            serialNumber: Int(CGDisplaySerialNumber(displayID)))
-        let orderIndex = externalDisplayIDs().firstIndex(of: displayID) ?? 0
-        let index = DDCServiceMatcher.bestIndex(of: candidates, against: target,
-                                                fallbackIndex: orderIndex) ?? 0
-        guard let candidate = candidates[index], DDCServiceMatcher.score(candidate, against: target) >= 2 else {
+        let ids = externalDisplayIDs()
+        let targets = ids.map { id in
+            DDCServiceMatcher.Target(vendorNumber: Int(CGDisplayVendorNumber(id)),
+                                     productNumber: Int(CGDisplayModelNumber(id)),
+                                     serialNumber: Int(CGDisplaySerialNumber(id)))
+        }
+        guard let display = ids.firstIndex(of: displayID),
+              let index = DDCServiceMatcher.match(display, targets: targets, candidates: candidates) else {
             for item in externals { IOObjectRelease(item) }
             return nil
         }
@@ -346,7 +329,7 @@ public actor ExternalDisplayDDC {
     private static func externalDisplayIDs() -> [CGDirectDisplayID] {
         var ids = [CGDirectDisplayID](repeating: 0, count: 16)
         var count: UInt32 = 0
-        CGGetOnlineDisplayList(16, &ids, &count)
+        guard CGGetOnlineDisplayList(16, &ids, &count) == .success, count < 16 else { return [] }
         return ids.prefix(Int(count)).filter { CGDisplayIsBuiltin($0) == 0 }.sorted()
     }
 }

@@ -39,6 +39,7 @@ final class KeepAwake: NSObject, ObservableObject {
     @Published private(set) var error: String?
     private let power: PowerRequest
     private var assertion: IOPMAssertionID?
+    private var pendingRelease: IOPMAssertionID?
     private var expiry: Task<Void, Never>?
     private var deadline: ContinuousClock.Instant?
     var active: Bool { assertion != nil }
@@ -58,15 +59,21 @@ final class KeepAwake: NSObject, ObservableObject {
     }
 
     func start(_ duration: AwakeInterval = .indefinitely) {
-        if active {
-            stop()
-            guard !active else { return }
-        }
+        guard releasePending() else { return }
         let timeout = secondsFor(duration)
         guard let id = power.acquire(timeout) else {
             error = "macOS could not start Keep Awake."
             return
         }
+        // Preserve the original deadline and assertion until replacement succeeds.
+        if let old = assertion, !power.release(old) {
+            if !power.release(id) { pendingRelease = id }
+            error = "Could not replace Keep Awake. Retry or quit TwinDial."
+            return
+        }
+        expiry?.cancel()
+        expiry = nil
+        deadline = nil
         error = nil
         assertion = id
         interval = duration
@@ -81,8 +88,18 @@ final class KeepAwake: NSObject, ObservableObject {
         }
     }
 
+    private func releasePending() -> Bool {
+        guard let id = pendingRelease else { return true }
+        guard power.release(id) else {
+            error = "Could not release Keep Awake. Retry or quit TwinDial."
+            return false
+        }
+        pendingRelease = nil
+        return true
+    }
+
     @objc func stop() {
-        guard let id = assertion else { return }
+        guard releasePending(), let id = assertion else { return }
         guard power.release(id) else {
             error = "Could not release Keep Awake. Retry or quit TwinDial."
             return
