@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 var count = 0
 @MainActor func check(_ value: Bool, _ info: String) {
@@ -102,7 +103,20 @@ let power = PowerRequest(acquire: { seconds in
     releases.append(id)
     return true
 })
-let awake = KeepAwake(power: power)
+// Route loginwindow notifications locally so tests never broadcast a lock to other apps.
+final class LocalLockCenter: DistributedNotificationCenter, @unchecked Sendable {
+    let events = NotificationCenter()
+
+    override func addObserver(_ observer: Any, selector: Selector, name: Notification.Name?,
+                              object: String?, suspensionBehavior: SuspensionBehavior) {
+        precondition(suspensionBehavior == .deliverImmediately)
+        events.addObserver(observer, selector: selector, name: name, object: object)
+    }
+
+    override func removeObserver(_ observer: Any) { events.removeObserver(observer) }
+}
+let lockCenter = LocalLockCenter()
+let awake = KeepAwake(power: power, lockCenter: lockCenter)
 check(!awake.active, "Inactive at launch")
 awake.toggle()
 check(awake.interval == .indefinitely && requests == [0], "Default indefinite")
@@ -143,4 +157,35 @@ try await Task.sleep(for: .milliseconds(100))
 check(timer.active && releases.last == 6, "Cancelled expiry cannot stop replacement")
 timer.stop()
 check(releases == [1,3,2,4,5,6,7], "Release once per assertion")
+let workspace = NSWorkspace.shared
+let locked = Notification.Name("com.apple.screenIsLocked")
+let unlocked = Notification.Name("com.apple.screenIsUnlocked")
+for duration in [AwakeInterval.indefinitely, .hour] {
+    awake.start(duration)
+    let beforeSleep = releases.count
+    workspace.notificationCenter.post(name: NSWorkspace.willSleepNotification, object: workspace)
+    check(!awake.active && awake.interval == nil && releases.count == beforeSleep + 1,
+          "System sleep ends Keep Awake and releases its assertion")
+    workspace.notificationCenter.post(name: NSWorkspace.didWakeNotification, object: workspace)
+    check(!awake.active, "Wake does not restart Keep Awake")
+
+    awake.start(duration)
+    let beforeLock = releases.count
+    lockCenter.events.post(name: locked, object: "501")
+    check(!awake.active && awake.interval == nil && releases.count == beforeLock + 1,
+          "Keyboard lock without system sleep clears Keep Awake and its menu bar cup")
+    lockCenter.events.post(name: unlocked, object: "501")
+    check(!awake.active && releases.count == beforeLock + 1,
+          "Unlock neither restarts the session nor releases it twice")
+}
+awake.start()
+lockCenter.events.post(name: unlocked, object: nil)
+check(!awake.active && awake.interval == nil, "Unlock ends a session if the lock notification was missed")
+awake.start(.hour)
+allowRelease = false
+lockCenter.events.post(name: locked, object: nil)
+check(awake.active && awake.error != nil, "A failed release on lock keeps the assertion visible")
+allowRelease = true
+lockCenter.events.post(name: unlocked, object: nil)
+check(!awake.active && awake.error == nil, "Unlock retries a failed release")
 print("Passed: \(count)")

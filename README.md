@@ -70,7 +70,13 @@ The new speaker-and-sun icon stays in place during adjustments. A cup replaces i
 | Right-click the menu bar icon | Toggle Keep Awake without opening the panel. |
 | Click Refresh | Detect displays again after reconnecting a cable, changing HDR or enabling DDC/CI. |
 
-**Keep Awake** keeps the Mac and displays awake during idle time. Choose 5, 10, 15 or 30 minutes, 1, 2 or 5 hours, or an indefinite session. A filled cup marks an active session. Open the panel to see the countdown. The switch starts an indefinite session, and quitting ends it. Manual sleep and lid closure still work. Keeping displays on uses more battery.
+### Keep Awake
+
+**Keep Awake** prevents the Mac and its displays from sleeping while idle. The switch starts an indefinite session. Use **Timer** to choose 5, 10, 15 or 30 minutes, or 1, 2 or 5 hours. Click the cup to see the countdown. Right-click the cup or quit TwinDial to end the session. Keeping displays on uses more battery.
+
+**New on `main`.** Locking the screen or putting the Mac to sleep ends both timed and indefinite sessions. This includes pressing the lock key on Logitech MX Keys, even when the Mac stays awake. When you unlock or wake the Mac, the speaker-and-sun icon returns and Keep Awake stays off.
+
+[Build from source](#build-from-source) to get this behavior. If you use the **0.4.0 download**, right-click the cup to stop Keep Awake before locking the screen.
 
 <details>
 <summary>See the Keep Awake timer menu</summary>
@@ -155,7 +161,9 @@ For this model, TwinDial starts with a normal request. After a null reply, it se
 3. [LevelHUD](Sources/LevelHUD.swift) displays the requested level and updates it with the hardware reading. A failed readback shows **Unconfirmed**. A delayed reply cannot replace a newer adjustment on another screen.
 4. On wake or a display change, TwinDial probes the displays again. It retries missing DDC controls after 1, 3 and 9 seconds. If native HDR brightness fails three readback checks, the next adjustment uses DDC or software dimming. Failed writes are never replayed on another display.
 
-[KeepAwake](Sources/KeepAwake.swift) manages an independent macOS power assertion. If a replacement timer cannot start, the previous session remains active.
+### Keep Awake sessions
+
+[KeepAwake](Sources/KeepAwake.swift) releases its macOS power assertion on system sleep or screen lock. Because a keyboard lock can leave the Mac awake, TwinDial listens for lock notifications from `loginwindow` even when the menu is closed. Unlocking retries the release if the lock notification was missed or the first attempt failed. If a replacement timer cannot start, the previous session remains active.
 
 ## Troubleshooting
 

@@ -38,6 +38,7 @@ final class KeepAwake: NSObject, ObservableObject {
     @Published private(set) var interval: AwakeInterval?
     @Published private(set) var error: String?
     private let power: PowerRequest
+    private let lockCenter: DistributedNotificationCenter
     private var assertion: IOPMAssertionID?
     private var pendingRelease: IOPMAssertionID?
     private var expiry: Task<Void, Never>?
@@ -46,13 +47,25 @@ final class KeepAwake: NSObject, ObservableObject {
 
     private let secondsFor: (AwakeInterval) -> TimeInterval
 
-    init(power: PowerRequest = .system, secondsFor: @escaping (AwakeInterval) -> TimeInterval = { $0.seconds }) {
+    init(power: PowerRequest = .system, lockCenter: DistributedNotificationCenter = .default(),
+         secondsFor: @escaping (AwakeInterval) -> TimeInterval = { $0.seconds }) {
         self.secondsFor = secondsFor
         self.power = power
+        self.lockCenter = lockCenter
         super.init()
         NotificationCenter.default.addObserver(self, selector: #selector(stop),
             name: NSApplication.willTerminateNotification, object: nil)
+        NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(stop),
+            name: NSWorkspace.willSleepNotification, object: nil)
+        // A keyboard lock can leave the Mac awake. Receive loginwindow events even
+        // when the menu bar app is inactive. Unlock covers a missed lock or failed release.
+        for name in ["com.apple.screenIsLocked", "com.apple.screenIsUnlocked"] {
+            lockCenter.addObserver(self, selector: #selector(stop), name: Notification.Name(name),
+                                   object: nil, suspensionBehavior: .deliverImmediately)
+        }
     }
+
+    deinit { lockCenter.removeObserver(self) }
 
     func toggle() {
         if active { stop() } else { start() }
