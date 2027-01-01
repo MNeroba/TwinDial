@@ -356,7 +356,11 @@ final class Workspace: ObservableObject {
         data = loaded.0
         welcome = first
         proximity.displays.controls = controls
+        proximity.displays.onApplied = { [weak self] name, hardware in
+            self?.proximity.recordEvent(name + " · " + L(hardware ? "Hardware dimmed" : "Software shade"))
+        }
         proximity.displays.onFailure = { [weak self] name in
+            self?.proximity.recordEvent(name + " · " + L("Check display brightness"))
             self?.message = name + " · " + L("Check display brightness")
         }
         proximity.saveCalibration = { [weak self] id, result in

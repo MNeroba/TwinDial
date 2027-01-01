@@ -89,6 +89,9 @@ jobs:
           if [[ "$PUBLISHED" == success || "$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName --jq .tagName)" == "v$version" ]]; then
             expected="$version"
           fi
+          if [[ -n "$expected" && "$expected" != "0.6.3" ]]; then
+            bash Tests/LiveUpdate.sh "$expected" 0.6.3
+          fi
           if [[ -n "$expected" && "$expected" != "0.6.2" ]]; then
             bash Tests/LiveUpdate.sh "$expected" 0.6.2
           fi

@@ -5,6 +5,7 @@ import AppKit
 @MainActor
 final class AwayDisplays {
     weak var controls: Controls?
+    var onApplied: (String, Bool) -> Void = { _, _ in }
     var onFailure: (String) -> Void = { _ in }
 
     private final class Session {
@@ -48,7 +49,11 @@ final class AwayDisplays {
                     guard let channel = hardware else { break }
                     session.hardware = channel
                     let confirmed = await channel.dim(reduction) { self.sessions[id] === session }
-                    if confirmed || self.sessions[id] !== session { return }
+                    guard self.sessions[id] === session else { return }
+                    if confirmed {
+                        self.onApplied(screen.localizedName, true)
+                        return
+                    }
                     let unchanged = channel.valid()
                     let restored = await channel.restore()
                     session.hardware = nil
@@ -62,6 +67,7 @@ final class AwayDisplays {
                 shade.alphaValue = CGFloat(min(90, max(10, reduction))) / 100
                 shade.orderFrontRegardless()
                 session.shade = shade
+                self.onApplied(screen.localizedName, false)
             }
         }
     }

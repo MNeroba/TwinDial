@@ -34,6 +34,8 @@ struct InterfaceTests {
         desk.data = DeskData(profiles: [profile], rules: [rule])
         desk.data.preferences.dimming.select("ble:watch", name: "Apple Watch")
         desk.data.preferences.dimming.apply(SignalCalibration(desk: -52, away: -76, threshold: -68, returnThreshold: -60))
+        for index in 0..<18 { desk.proximity.recordEvent("Signal " + String(index)) }
+        precondition(desk.proximity.history.count == 16 && desk.proximity.history[0].hasSuffix("Signal 17"))
         desk.input = AudioOutput(id: .init(object: 1234, uid: "test"), name: "Test input", transport: .usb)
         desk.inputs = [desk.input!]
         desk.gain = 0.3

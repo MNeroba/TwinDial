@@ -18,6 +18,10 @@ final class Proximity: NSObject, ObservableObject, @preconcurrency CBCentralMana
     @Published var reading: Int?
     @Published var samples = 0
     @Published var dark = false
+    @Published private(set) var details = ""
+    @Published private(set) var history: [String] = []
+    private var previousState = ""
+    private var recentReadings: [(time: Double, value: Int)] = []
     private var central: CBCentralManager?
     private var gate = DistanceGate()
     private var config = ProximityOptions()
@@ -114,7 +118,16 @@ final class Proximity: NSObject, ObservableObject, @preconcurrency CBCentralMana
             result = ""
             cancelMeasurement()
         }
+        // Opening or closing Settings must not discard an active countdown.
+        if next == config && next.enabled {
+            self.preview = preview
+            return
+        }
         loop?.cancel()
+        if config.address != next.address {
+            history.removeAll()
+            recentReadings.removeAll()
+        }
         if config.address != next.address || (!next.enabled && !preview) {
             samples = 0
             lastSeen = -.infinity
@@ -123,6 +136,7 @@ final class Proximity: NSObject, ObservableObject, @preconcurrency CBCentralMana
             lastCounted = -.infinity
         }
         config = next
+        lastScanRefresh = now
         self.preview = preview
         reset()
         reading = nil
@@ -168,6 +182,11 @@ final class Proximity: NSObject, ObservableObject, @preconcurrency CBCentralMana
             measure(run, signal: selectedBLE ? nil : reading)
             return
         }
+        if selectedBLE && config.enabled {
+            // Recover a stalled scan, with a slower retry when the device is absent.
+            let interval = now - lastSeen > 60 ? 60.0 : max(8, config.signalLifetime)
+            if now - max(lastSeen, lastScanRefresh) >= interval { refreshScan() }
+        }
         let events: [CGEventType] = [.mouseMoved, .leftMouseDown, .rightMouseDown, .keyDown, .flagsChanged,
                                     .scrollWheel, .leftMouseDragged, .rightMouseDragged, .otherMouseDown]
         let idle = events.map { CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: $0) }.min() ?? 0
@@ -181,15 +200,64 @@ final class Proximity: NSObject, ObservableObject, @preconcurrency CBCentralMana
                     effective.disconnect = false
                 }
             }
-            gate.sample(reading, disconnected: disconnected, idle: idle, now: now, config: effective, fresh: fresh)
+            let time = now
+            let previous = gate
+            gate.sample(reading, disconnected: disconnected, idle: idle, now: time, config: effective, fresh: fresh)
+            diagnose(previous: previous, idle: idle, time: time, fresh: fresh, disconnected: disconnected)
             display(gate.dimmed)
         }
         if dark { status = L("Dimmed") }
         else if let central, central.state != .poweredOn { status = L("Bluetooth unavailable or permission denied") }
         else if disconnected { status = L("Disconnected") }
-        else if reading == nil { status = L("No reliable signal") }
+        else if reading == nil { status = gate.armed ? L("Waiting for signal") : L("No reliable signal") }
         else if !config.enabled { status = L("Preview") }
-        else { status = gate.armed ? (gate.since == nil ? L("Nearby") : L("Weak signal")) : L("Move closer to arm") }
+        else if !gate.armed { status = L("Move closer to arm") }
+        else if gate.since != nil || (reading ?? 0) <= config.threshold { status = L("Weak signal") }
+        else { status = L("Nearby") }
+    }
+
+    private func refreshScan() {
+        lastScanRefresh = now
+        if central?.isScanning == true { central?.stopScan() }
+        scan()
+    }
+
+    func recordEvent(_ event: String) {
+        history.insert(Date().formatted(date: .omitted, time: .standard) + "   " + event, at: 0)
+        if history.count > 16 { history.removeLast() }
+    }
+
+    private func diagnose(previous: DistanceGate, idle: Double, time: Double, fresh: Bool, disconnected: Bool) {
+        let seconds = Int(min(9999, max(0, idle.isFinite ? idle : 0)))
+        let inactivity = L("Idle") + " \(seconds) s"
+        let signal = reading.map { " · \($0) dBm" } ?? ""
+        let elapsed = Int(time - (gate.since ?? time))
+        let waiting = max(0, config.delay - min(seconds, elapsed))
+        recentReadings.removeAll { time - $0.time > 120 }
+        if fresh, let reading { recentReadings.append((time, reading)) }
+        let state: String
+        if gate.dimmed { state = L("Dimming requested") }
+        else if previous.dimmed && idle < 1.5 { state = L("Input restored brightness") }
+        else if reading == nil && !disconnected { state = L("No reliable signal") }
+        else if gate.since != nil { state = waiting > 0 ? L("Departure timer") : L("Waiting for confirmation") }
+        else if disconnected { state = L("Disconnected") }
+        else if !gate.armed { state = L("Move closer to arm") }
+        else if idle < 1.5 && (reading ?? 0) <= config.threshold { state = L("Input detected") }
+        else if (reading ?? 0) < config.returnThreshold { state = L("Between thresholds") }
+        else { state = L("Nearby") }
+        if state != previousState {
+            previousState = state
+            recordEvent(state + signal + " · " + inactivity)
+        }
+        if preview {
+            var fields = [inactivity]
+            if !gate.dimmed && gate.since != nil {
+                fields.append(waiting > 0 ? L("Remaining") + " \(waiting) s" : L("Waiting for confirmation"))
+            } else if let low = recentReadings.map({ $0.value }).min() {
+                fields.append(L("Minimum over 2 min") + " \(low) dBm")
+            }
+            details = fields.joined(separator: " · ")
+        }
     }
 
     func calibrate(away: Bool) {
@@ -227,9 +295,7 @@ final class Proximity: NSObject, ObservableObject, @preconcurrency CBCentralMana
             // Recover from a scan that has stopped delivering duplicates.
             // Never count a previously cached advertisement on restart.
             if selectedBLE && time - max(lastSeen, lastScanRefresh) >= 8 {
-                lastScanRefresh = time
-                if central?.isScanning == true { central?.stopScan() }
-                scan()
+                refreshScan()
             }
             let title = L(next.away ? "Measuring away" : "Measuring at desk")
             progress = title + " · \(elapsed) s\n" + L("Samples") + " \(count)"
@@ -270,6 +336,8 @@ final class Proximity: NSObject, ObservableObject, @preconcurrency CBCentralMana
 
     func reset() {
         gate = DistanceGate()
+        previousState = ""
+        details = ""
         display(false)
     }
 
@@ -326,6 +394,16 @@ struct DistanceSettings: View {
                     .monospacedDigit()
             }
             if !config.address.isEmpty {
+                if !sensor.measuring && !sensor.history.isEmpty {
+                    DisclosureGroup(L("Dimming history")) {
+                        Text(sensor.history.joined(separator: "\n"))
+                            .font(.caption).monospacedDigit().textSelection(.enabled)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    if !sensor.details.isEmpty {
+                        Text(sensor.details).font(.caption).foregroundStyle(.secondary).monospacedDigit()
+                    }
+                }
                 CalibrationControls(sensor: sensor, config: $config)
                 Group {
                     Stepper(L("Weak signal") + " · \(config.threshold) dBm", value: $config.threshold, in: -95 ... -45)

@@ -12,8 +12,8 @@
 </p>
 
 <p align="center">
-  <strong><a href="https://github.com/MNeroba/TwinDial/releases/download/v0.6.3/TwinDial-0.6.3-macos-arm64.dmg">Download TwinDial 0.6.3 · DMG</a></strong> ·
-  <a href="https://github.com/MNeroba/TwinDial/releases/tag/v0.6.3">Release notes &amp; checksum</a> ·
+  <strong><a href="https://github.com/MNeroba/TwinDial/releases/download/v0.6.4/TwinDial-0.6.4-macos-arm64.dmg">Download TwinDial 0.6.4 · DMG</a></strong> ·
+  <a href="https://github.com/MNeroba/TwinDial/releases/tag/v0.6.4">Release notes &amp; checksum</a> ·
   <a href="#profiles">Profiles</a> ·
   <a href="#automation">Automation</a> ·
   <a href="#dim-when-away">Calibration</a> ·
@@ -24,19 +24,19 @@
 
 **TwinDial** controls external monitor brightness, sound, microphone input and sleep from the macOS menu bar. Save your setup as a profile, then switch with a click, a keyboard shortcut or an automation rule.
 
-### New in 0.6.3
+### New in 0.6.4
 
-- **[Adaptive Bluetooth calibration](#dim-when-away).** Both steps wait up to 60 seconds when readings arrive slowly. With a steady signal, each step still takes 10 seconds.
-- The counter shows accepted readings. LE devices also show the age of the last signal. TwinDial listens for new advertisements directly, including those between display refreshes.
-- A saved calibration for a slow LE device allows longer gaps during monitoring. A cached weak signal alone cannot start dimming.
+- **[Dim when away](#dim-when-away)** now tolerates brief Bluetooth LE interruptions and small signal fluctuations while you leave. The delay survives opening and closing Settings.
+- **Dimming history** in Settings → Automation shows the last 16 transitions, including signal strength, inactivity and the dimming method confirmed for each display. These entries stay in memory and clear on device change or quit.
+- The live readout shows the time left during a countdown and the weakest signal in the last two minutes otherwise.
 
-Existing profiles, thresholds, calibrations and update settings carry over from 0.6.2. Dimming is off by default for new installations and when selecting a different device.
+Existing profiles, thresholds, calibrations and update settings carry over from 0.6.3. Dimming is off by default for new installations and when selecting a different device.
 
 ## Install
 
 Requires **macOS 14 or later** on **Apple silicon**. Quit other apps that intercept display keys before launching TwinDial.
 
-1. [Download the Apple silicon DMG](https://github.com/MNeroba/TwinDial/releases/download/v0.6.3/TwinDial-0.6.3-macos-arm64.dmg) and quit any running copy of TwinDial.
+1. [Download the Apple silicon DMG](https://github.com/MNeroba/TwinDial/releases/download/v0.6.4/TwinDial-0.6.4-macos-arm64.dmg) and quit any running copy of TwinDial.
 2. Open the disk image and drag **TwinDial** onto **Applications**. Replace any previous copy, eject the disk image and launch TwinDial from Applications.
 3. For media keys, allow TwinDial in **System Settings → Privacy & Security → Accessibility**. After an update, you may need to remove the old entry and add the app again. Sliders work without this permission.
 
@@ -46,10 +46,10 @@ Requires **macOS 14 or later** on **Apple silicon**. Quit other apps that interc
 <details>
 <summary>Verify the downloaded DMG</summary>
 
-Download the [SHA-256 file](https://github.com/MNeroba/TwinDial/releases/download/v0.6.3/TwinDial-0.6.3-macos-arm64.dmg.sha256) into the same folder as the disk image. In that folder, run
+Download the [SHA-256 file](https://github.com/MNeroba/TwinDial/releases/download/v0.6.4/TwinDial-0.6.4-macos-arm64.dmg.sha256) into the same folder as the disk image. In that folder, run
 
 ```sh
-shasum -a 256 -c TwinDial-0.6.3-macos-arm64.dmg.sha256
+shasum -a 256 -c TwinDial-0.6.4-macos-arm64.dmg.sha256
 ```
 
 The result should end in `OK`.
@@ -200,7 +200,11 @@ For example, steady readings of −52 dBm at the desk and −76 dBm at the door 
 
 #### How dimming works
 
-TwinDial first needs a nearby reading. For LE devices the signal expires after six seconds by default. Calibration can extend this to 22 seconds based on observed gaps. With an extended lifetime, TwinDial needs a new weak reading after the delay to start dimming. A consistently weak signal and Mac inactivity must both last for the configured delay. A stronger signal, mouse or keyboard activity, pausing automation or quitting normally restores the displays.
+TwinDial first needs a nearby reading. Once the signal reaches the dim threshold, the configured delay and Mac inactivity must both be satisfied. The detector requires a second weak reading for signal-based dimming. An excursion above the dim threshold for less than six seconds can keep the timer running, but dimming waits for another weak reading. Two fresh readings at or above the return threshold cancel the countdown or restore the display. Mouse or keyboard activity, pausing automation or quitting normally also restores brightness.
+
+LE readings expire after 6–22 seconds depending on calibration. Before dimming, the detector remembers an armed device across gaps of up to 30 seconds. An expired signal cannot start or confirm dimming. Longer gaps require a new nearby reading. If a signal expires while dimmed, the displays return to normal. The scan automatically retries when a monitored LE device goes quiet.
+
+**To troubleshoot**, leave with the selected device and stay away beyond the delay. Return and expand **Dimming history**. Check the lowest signal, whether the countdown started, and whether a hardware change or software shade followed. The delay begins at the first qualifying weak reading. For example, with a threshold of −74 dBm and a 10-second delay, a brief bounce to −73 dBm no longer resets the entire wait.
 
 | Display | First choice | Fallback |
 |---|---|---|
@@ -326,7 +330,7 @@ After the build, run `bash Tools/package.sh` on macOS with Python 3 installed. P
 
 ### Verify the public update channel
 
-Run `bash Tests/LiveUpdate.sh` on macOS to test the upgrade from the published 0.5.0 build. The test checks the pinned baseline ZIP, uses the scheduled updater to find the latest stable release, verifies its download and tests installation on quit with the original 0.5.0 helper. It checks both the installed version and the signed backup in a temporary directory. Pass a version such as `0.6.3` to require that exact release. The second argument selects 0.5.0, 0.5.1, 0.6.0, 0.6.1 or 0.6.2. Release CI checks all five. For 0.6.0 through 0.6.2 the test verifies the updater source against the pinned baseline before compiling it. Earlier baselines exercise the current lookup with their original bundle version and installer. The test never opens either app or replaces your installed copy.
+Run `bash Tests/LiveUpdate.sh` on macOS to test the upgrade from the published 0.5.0 build. The test checks the pinned baseline ZIP, uses the scheduled updater to find the latest stable release, verifies its download and tests installation on quit with the original 0.5.0 helper. It checks both the installed version and the signed backup in a temporary directory. Pass a version such as `0.6.4` to require that exact release. The second argument selects 0.5.0, 0.5.1, 0.6.0, 0.6.1, 0.6.2 or 0.6.3. Release CI checks all six. For 0.6.0 through 0.6.3 the test verifies the updater source against the pinned baseline before compiling it. Earlier baselines exercise the current lookup with their original bundle version and installer. The test never opens either app or replaces your installed copy.
 
 ## License
 

@@ -301,27 +301,79 @@ struct DistanceGate {
     var armed = false
     var dimmed = false
     var since: TimeInterval?
-    var near = 0
-    mutating func sample(_ signal: Int?, disconnected: Bool, idle: Double, now: Double, config: ProximityOptions, fresh: Bool = true) {
+    private var near = 0
+    private var lastPacket = -Double.infinity
+    private var lastWeak = -Double.infinity
+    private var firstNeutral: Double?
+    private var confirmed = false
+
+    private mutating func clearPending() {
+        since = nil
+        firstNeutral = nil
+        lastWeak = -.infinity
+        confirmed = false
+    }
+
+    mutating func sample(_ signal: Int?, disconnected: Bool, idle: Double, now: Double,
+                         config: ProximityOptions, fresh: Bool = true) {
+        let le = config.address.hasPrefix("ble:")
         let valid = signal.flatMap { (-126 ... -1).contains($0) ? $0 : nil }
+        let lostConnection = !le && disconnected && config.disconnect
         let close = valid.map { $0 >= config.returnThreshold } ?? false
-        if valid == nil && !disconnected { armed = false }
-        if close || (config.disconnect && !disconnected && valid == nil) { armed = true }
-        if fresh || valid == nil { near = close ? near + 1 : 0 }
-        if disconnected && !config.disconnect { armed = false }
-        if idle < 1.5 || near >= 2 || (valid == nil && !(disconnected && config.disconnect)) {
+        let weak = valid.map { $0 <= config.threshold } ?? false
+        let active = !idle.isFinite || idle < 1.5
+
+        // Hold the previous nearby observation across a short LE radio gap.
+        // Never start or confirm a departure from silence.
+        if le && now - lastPacket > 30 {
+            armed = false
+            near = 0
             dimmed = false
-            since = nil
+            clearPending()
         }
-        guard armed, (valid.map { $0 <= config.threshold } ?? (disconnected && config.disconnect)) else {
-            since = nil
+        if active {
+            dimmed = false
+            clearPending()
+        }
+        if valid == nil && !lostConnection {
+            near = 0
+            if le && armed && !dimmed {
+                if now - lastWeak > 30 { clearPending() }
+                return
+            }
+            dimmed = false
+            clearPending()
+            armed = !le && config.disconnect && !disconnected
             return
         }
-        // A slow beacon can stay visible longer than the dim delay. Require
-        // a real weak observation to start and to confirm the transition.
-        if config.signalLifetime > 6 && !fresh { return }
-        if since == nil { since = now }
-        if idle >= Double(config.delay), now - (since ?? now) >= Double(config.delay) { dimmed = true }
+        if fresh && valid != nil { lastPacket = now }
+        if close && fresh { armed = true }
+        if fresh || lostConnection { near = close ? min(2, near + 1) : 0 }
+        if near >= 2 {
+            dimmed = false
+            clearPending()
+            return
+        }
+        guard armed, !active, !dimmed else { return }
+        if !weak && !lostConnection {
+            // A single bounce into the band between the two thresholds
+            // pauses confirmation without throwing away the entire delay.
+            if firstNeutral == nil { firstNeutral = now }
+            if now - (firstNeutral ?? now) >= 6 { clearPending() }
+            return
+        }
+        if fresh || lostConnection {
+            if le && now - lastWeak > 30 { clearPending() }
+            if let firstNeutral, now - firstNeutral >= 6 { clearPending() }
+            firstNeutral = nil
+            lastWeak = now
+            if since == nil { since = now }
+            else { confirmed = true }
+        }
+        guard let since, confirmed || lostConnection, idle >= Double(config.delay),
+              now - since >= Double(config.delay) else { return }
+        if le && !fresh && (config.signalLifetime > 6 || now - lastWeak > 6) { return }
+        dimmed = true
     }
 }
 
