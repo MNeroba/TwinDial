@@ -12,9 +12,9 @@
 </p>
 
 <p align="center">
-  <strong><a href="https://github.com/MNeroba/TwinDial/releases/download/v0.4.0/TwinDial-0.4.0-macos-arm64.zip">Download TwinDial 0.4.0</a></strong> ·
-  <a href="https://github.com/MNeroba/TwinDial/releases/tag/v0.4.0">Release notes &amp; checksum</a> ·
-  <a href="#new-in-040">What’s new</a> ·
+  <strong><a href="https://github.com/MNeroba/TwinDial/releases/download/v0.5.0/TwinDial-0.5.0-macos-arm64.dmg">Download TwinDial 0.5.0 · DMG</a></strong> ·
+  <a href="https://github.com/MNeroba/TwinDial/releases/tag/v0.5.0">Release notes &amp; checksum</a> ·
+  <a href="#new-in-050">What’s new</a> ·
   <a href="#install">Install</a> ·
   <a href="#architecture">Architecture</a> ·
   <a href="#troubleshooting">Troubleshooting</a>
@@ -30,9 +30,29 @@
 
 <p align="center"><sub>TwinDial 0.4.0 · Build 10 · Click the device name in Sound to switch outputs.</sub></p>
 
-## New in 0.4.0
+## New in 0.5.0
 
-### One volume slider for the active output
+- **Extra Dim** extends the brightness slider to −90%. Zero is the monitor’s hardware minimum. Below zero TwinDial adds a click-through black shade. This does not turn off a display or reduce backlight power below its hardware minimum. A display with only software controls keeps the original 0–100% slider. Use the monitor’s **…** menu to disable Extra Dim or reset to 50%.
+- The **link** icon couples brightness sliders. A drag sets a common level. Brightness keys move each display by a relative step. Applying a profile always uses individual saved values.
+- Expand **Microphone** to select a system input. The mute button appears when Core Audio exposes a writable mute control. Calls using an explicitly selected input may ignore system settings. Bluetooth battery readings appear when the Mac reports them for the selected device by name. Some devices or versions of macOS omit individual readings.
+- Open the gear to show or hide controls and select **English**, **Русский**, **Latviešu** or the system language. English is the fallback.
+
+### Profiles and automation
+
+1. Set the desired monitor levels, audio output, microphone and Keep Awake mode.
+2. Open **Settings → Profiles → Save current setup**. Give the profile a name, edit levels and optionally assign ⌥⌘1–9. Uncheck a display or choose **Unchanged** to leave that control alone. Profiles store device identifiers locally. A missing or ambiguous display is skipped. The highlighted profile is the last one applied.
+3. In **Automation**, choose **Add rule**, a saved profile and a trigger. Select an attached device, a running app, an exact executable name, a daily local time or an AC power event. To respond to a dock, choose a display on that dock. Create a separate disconnection or quit rule to switch back.
+4. To schedule sleep prevention, save a profile with **Mac only** and a timer, then use a daily rule. To end at a specific time, schedule another profile with Keep Awake off.
+
+Rules check transitions approximately every five seconds while unlocked. The first matching rule wins. Startup, editing rules and unlocking establish a baseline. Missed events are not replayed. Very short processes can fall between checks. A profile stores a timer preset, with an editable one-hour default for a captured one-off deadline or conditional session.
+
+### Updates
+
+The built-in updater checks the latest stable GitHub release once per day by default. Turn off **Settings → Updates → Check daily** for manual checks only. Automatic installation at normal app exit is off by default. Choose **Install and restart** to update immediately. Updates require a writable, user-owned copy at `/Applications/TwinDial.app`. A temporary copy on a disk image cannot update itself.
+
+The app checks the repository URL, release version, archive size, SHA-256 supplied by GitHub, bundle ID and code signature before replacement. The checksum and ZIP share GitHub’s trust boundary. The ad hoc signature checks integrity and does not establish a Developer ID. The installer stores the previous copy in `~/Library/Application Support/TwinDial/Previous.zip`. For manual recovery, quit TwinDial and extract that archive into Applications.
+
+### Sound
 
 Choose a device in **Sound** to change the Mac’s default audio output. A checkmark follows the current device, including changes made in macOS. Connecting or disconnecting a device updates the list. TwinDial leaves the separate sound effects setting alone.
 
@@ -67,23 +87,14 @@ The new speaker-and-sun icon stays in place during adjustments. A cup replaces i
 | Press volume up, volume down or mute | Control the current HDMI or DisplayPort output if it matches one DDC-capable display. Headphones, built-in audio and ambiguous matches pass through to macOS. |
 | Hold <kbd>Shift</kbd> + <kbd>Option</kbd> with a media key | Use a smaller step, with a minimum of one hardware unit. |
 | Click a speaker icon | Mute or restore the active output when supported. |
-| Right-click the menu bar icon | Toggle Keep Awake without opening the panel. |
+| Right-click the menu bar icon | Toggle Keep Awake in the preferred mode without opening the panel. |
 | Click Refresh | Detect displays again after reconnecting a cable, changing HDR or enabling DDC/CI. |
 
 ### Keep Awake
 
-**Keep Awake** prevents the Mac and its displays from sleeping while idle. The switch starts an indefinite session. Use **Timer** to choose 5, 10, 15 or 30 minutes, or 1, 2 or 5 hours. Click the cup to see the countdown. Right-click the cup or quit TwinDial to end the session. Keeping displays on uses more battery.
+Choose **Mac + displays** or **Mac only**. The second keeps the computer working while its displays may sleep. The switch starts an indefinite session. Use **Timer** for 5–30 minutes, 1, 2, 5 or 8 hours, a future date and time, a running app, a PID or AC power. **While downloading** watches for existing Safari, Chrome and Firefox temporary items ending in `.download`, `.crdownload` or `.part` in Downloads. The Mac may request folder access. Other download locations, network transfers and stalled files cannot reliably be detected by filename.
 
-**New on `main`.** Locking the screen or putting the Mac to sleep ends both timed and indefinite sessions. This includes pressing the lock key on Logitech MX Keys, even when the Mac stays awake. When you unlock or wake the Mac, the speaker-and-sun icon returns and Keep Awake stays off.
-
-[Build from source](#build-from-source) to get this behavior. If you use the **0.4.0 download**, right-click the cup to stop Keep Awake before locking the screen.
-
-<details>
-<summary>See the Keep Awake timer menu</summary>
-
-<p align="center"><a href="Assets/Readme/timer.png"><img src="Assets/Readme/timer.png" width="320" alt="Keep Awake durations from five minutes to five hours or indefinitely"></a></p>
-
-</details>
+The cup shows that a session is active. Right-click it to stop. System sleep and quitting always end a session. Locking ends sessions unless you specifically allow **Mac only** to continue in Settings. Closing a laptop lid, low battery and explicit sleep can still put the Mac to sleep.
 
 ## Install
 
@@ -91,31 +102,27 @@ Requires **macOS 14 or later** on **Apple silicon**. Quit other apps that interc
 
 ### Prebuilt app
 
-1. [Download the Apple silicon ZIP](https://github.com/MNeroba/TwinDial/releases/download/v0.4.0/TwinDial-0.4.0-macos-arm64.zip) and quit any running copy of TwinDial.
-2. Extract the archive, move `TwinDial.app` to `/Applications` and launch it there.
+1. [Download the Apple silicon DMG](https://github.com/MNeroba/TwinDial/releases/download/v0.5.0/TwinDial-0.5.0-macos-arm64.dmg) and quit any running copy of TwinDial.
+2. Open the disk image and drag **TwinDial** onto **Applications**. Replace any previous copy, eject the disk image and launch TwinDial from Applications.
 3. For media keys, allow TwinDial in **System Settings → Privacy & Security → Accessibility**. After an update, you may need to remove the old entry and add the app again. Sliders work without this permission.
 
 > [!NOTE]
 > The release is ad hoc signed and has not been notarized. macOS may block the download from launching. You can [build from source](#build-from-source) instead.
 
 <details>
-<summary>Verify the downloaded ZIP</summary>
+<summary>Verify the downloaded DMG</summary>
 
-Download the [SHA-256 file](https://github.com/MNeroba/TwinDial/releases/download/v0.4.0/TwinDial-0.4.0-macos-arm64.zip.sha256) into the same folder as the ZIP. In that folder, run
+Download the [SHA-256 file](https://github.com/MNeroba/TwinDial/releases/download/v0.5.0/TwinDial-0.5.0-macos-arm64.dmg.sha256) into the same folder as the disk image. In that folder, run
 
 ```sh
-shasum -a 256 -c TwinDial-0.4.0-macos-arm64.zip.sha256
+shasum -a 256 -c TwinDial-0.5.0-macos-arm64.dmg.sha256
 ```
 
-The result should end in `OK`. The SHA-256 digest for build 10 is
-
-```text
-7d1562d9b0a35fd6f85a7993433769b69354c86c3479b709f1e426cf9919f777
-```
+The result should end in `OK`.
 
 </details>
 
-**Privacy.** TwinDial handles system media events. It does not collect typed text, remap your keyboard, request raw keyboard access or contact a network service.
+**Privacy.** Settings and automation data stay on the Mac. TwinDial listens to media events and registers chosen shortcuts without collecting typed text. Input selection uses Core Audio properties without recording sound. Bluetooth charge detection uses the local system report. Only enabled process rules inspect executable names. Update checks and downloads connect to GitHub. No profiles, device lists or process names are included in these requests.
 
 **Uninstall.** Disable **Open at login** if enabled, quit TwinDial and remove the app.
 
@@ -163,7 +170,7 @@ For this model, TwinDial starts with a normal request. After a null reply, it se
 
 ### Keep Awake sessions
 
-[KeepAwake](Sources/KeepAwake.swift) releases its macOS power assertion on system sleep or screen lock. Because a keyboard lock can leave the Mac awake, TwinDial listens for lock notifications from `loginwindow` even when the menu is closed. Unlocking retries the release if the lock notification was missed or the first attempt failed. If a replacement timer cannot start, the previous session remains active.
+[KeepAwake](Sources/KeepAwake.swift) releases its macOS power assertion on system sleep or, by default, screen lock. Because a keyboard lock can leave the Mac awake, TwinDial listens for lock notifications from `loginwindow` even when the menu is closed. Unlocking retries the release if the lock notification was missed or the first attempt failed. If a replacement timer cannot start, the previous session remains active.
 
 ## Troubleshooting
 
@@ -203,6 +210,10 @@ After a successful build, run `/bin/bash ./Install.command` from the full projec
 The installer verifies the signature, backs up an existing installation, installs the app and launches it. It migrates an older copy from `~/Applications`. Backups live in `~/Library/Application Support/TwinDial/` as `Previous.zip` and `PreviousUser.zip`. After a move, check Accessibility and Open at login.
 
 </details>
+
+### Build the disk image
+
+After the build, run `bash Tools/package.sh` on macOS with Python 3 installed. Packaging installs dmgbuild 1.6.7 in a local virtual environment, exercises the update helper on temporary copies, creates the disk image, mounts it read-only and verifies both the app signature and the Applications shortcut. Output files and SHA-256 checksums go into `.build/release/`.
 
 ## License
 
