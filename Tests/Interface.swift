@@ -27,14 +27,9 @@ struct InterfaceTests {
         guard let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) else { return }
         host.cacheDisplay(in: host.bounds, to: rep)
         if let bytes = rep.representation(using: .png, properties: [:]) {
-            let code = bytes.base64EncodedString()
-            print("RENDERSTART\(name)")
-            var rest = code[...]
-            while !rest.isEmpty {
-                print("PREVIEW_" + String(rest.prefix(1024)))
-                rest = rest.dropFirst(1024)
-            }
-            print("RENDEREND\(name)")
+            let folder = URL(fileURLWithPath: ".build/screenshots", isDirectory: true)
+            try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            try? bytes.write(to: folder.appendingPathComponent(name + ".png"))
         }
     }
 
