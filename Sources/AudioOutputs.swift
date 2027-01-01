@@ -31,7 +31,7 @@ final class AudioOutputs: ObservableObject {
         self.timeout = timeout
     }
 
-    var name: String { current.map(label) ?? "Choose audio output" }
+    var name: String { current.map(label) ?? L("Choose audio output") }
 
     func label(_ output: AudioOutput) -> String {
         guard devices.filter({ $0.name == output.name }).count > 1 else { return output.name }
@@ -71,7 +71,7 @@ final class AudioOutputs: ObservableObject {
             if active?.id == pending.id {
                 finishSelection()
             } else if !list.contains(where: { $0.id == pending.id }) {
-                finishSelection("The output disconnected. Choose another device.")
+                finishSelection(L("The output disconnected. Choose another device."))
             }
         }
         updateLevel()
@@ -82,7 +82,7 @@ final class AudioOutputs: ObservableObject {
         guard pending == nil else { return }
         refresh()
         guard devices.contains(where: { $0.id == output.id }) else {
-            error = "This output is no longer available."
+            error = L("This output is no longer available.")
             return
         }
         error = nil
@@ -91,7 +91,7 @@ final class AudioOutputs: ObservableObject {
         pending = output
         guard driver.select(output) else {
             refresh()
-            finishSelection("Could not switch to \(output.name). Check Sound Settings.")
+            finishSelection(L("Could not switch output. Check Sound Settings."))
             return
         }
         // HAL accepts the request before the route necessarily becomes active.
@@ -101,7 +101,7 @@ final class AudioOutputs: ObservableObject {
             do { try await Task.sleep(for: timeout) } catch { return }
             guard let self, self.pending?.id == output.id else { return }
             self.refresh()
-            if self.pending != nil { self.finishSelection("macOS did not confirm the output change.") }
+            if self.pending != nil { self.finishSelection(L("macOS did not confirm the output change.")) }
         }
     }
 
@@ -131,13 +131,13 @@ final class AudioOutputs: ObservableObject {
         guard driver.setVolume(target, output) else {
             refresh()
             feedback?(nil)
-            error = "Could not change output volume."
+            error = L("Could not change output volume.")
             return
         }
         self.level = OutputLevel(volume: target, muted: level.muted)
         error = nil
         feedback?(target)
-        verifyLevel(for: output, feedback: feedback, message: "The device returned a different volume.") {
+        verifyLevel(for: output, feedback: feedback, message: L("The device returned a different volume.")) {
             abs($0.volume - target) <= 0.035
         }
     }
@@ -148,13 +148,13 @@ final class AudioOutputs: ObservableObject {
         guard driver.setMuted(!muted, output) else {
             refresh()
             feedback?(nil)
-            error = "Could not change output mute."
+            error = L("Could not change output mute.")
             return
         }
         error = nil
         updateLevel()
         feedback?(level?.volume)
-        verifyLevel(for: output, feedback: feedback, message: "The device did not confirm mute.") { $0.muted == !muted }
+        verifyLevel(for: output, feedback: feedback, message: L("The device did not confirm mute.")) { $0.muted == !muted }
     }
 
     // Some devices acknowledge a write before applying it, or send no notification.

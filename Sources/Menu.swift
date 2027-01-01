@@ -9,8 +9,8 @@ private struct LevelRow: View {
     var mute: (() -> Void)? = nil
     var muted: Bool? = nil
     private var muteLabel: String {
-        if let muted { return muted ? "Unmute" : "Mute" }
-        return level == 0 ? "Restore volume" : "Mute"
+        if let muted { return muted ? L("Unmute") : L("Mute") }
+        return level == 0 ? L("Restore volume") : L("Mute")
     }
 
     var body: some View {
@@ -50,13 +50,13 @@ private struct BrightnessRow: View {
                 Image(systemName: "display").foregroundStyle(.secondary).frame(width: 22)
                 Text(panel.name).font(.callout.weight(.medium)).lineLimit(1).help(panel.name)
                 Spacer(minLength: 4)
-                Text((panel.hdr && panel.route != .hdr ? "HDR · " : "") + panel.route.rawValue)
+                Text((panel.hdr && panel.route != .hdr ? "HDR · " : "") + L(panel.route.rawValue))
                     .font(.system(size: 10, weight: .semibold)).lineLimit(1).fixedSize()
                     .foregroundStyle(badge)
                     .padding(.horizontal, 8).padding(.vertical, 4)
                     .background((panel.hdr ? Color.indigo : Color.secondary).opacity(0.12), in: Capsule())
                 Menu {
-                    Toggle("Extra Dim", isOn: desk.extensionBinding(panel)).disabled(panel.route == .dim)
+                    Toggle(L("Extra Dim"), isOn: desk.extensionBinding(panel)).disabled(panel.route == .dim)
                     Button(L("Reset to 50%")) { panel.setLight(0.5) }
                     Button(L("Refresh displays")) { panel.refresh(rebind: true) }
                 } label: { Image(systemName: "ellipsis.circle") }
@@ -64,9 +64,9 @@ private struct BrightnessRow: View {
             }
             if panel.route == .probing {
                 ProgressView().progressViewStyle(.linear).frame(height: 24)
-                    .accessibilityLabel("Checking brightness")
+                    .accessibilityLabel(L("Checking brightness"))
             } else {
-                LevelRow(title: "Brightness, " + panel.name, icon: panel.brightness < 0 ? "moon.fill" : "sun.max.fill", color: panel.brightness < 0 ? .indigo : .orange,
+                LevelRow(title: L("Brightness, ") + panel.name, icon: panel.brightness < 0 ? "moon.fill" : "sun.max.fill", color: panel.brightness < 0 ? .indigo : .orange,
                          level: Binding(get: { panel.brightness }, set: {
                              if desk.data.linked {
                                  for other in desk.controls.panels where other !== panel { other.setLight($0) }
@@ -90,7 +90,7 @@ private struct MonitorVolume: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             if let volume = panel.volume {
-                LevelRow(title: "Volume, " + panel.name,
+                LevelRow(title: L("Volume, ") + panel.name,
                          icon: volume == 0 ? "speaker.slash.fill" : "speaker.wave.2.fill",
                          color: .teal, level: Binding(get: { panel.volume ?? 0 }, set: {
                              guard audio.canControl(output) else { return }
@@ -102,7 +102,7 @@ private struct MonitorVolume: View {
             } else if panel.volumeError.isEmpty {
                 HStack(spacing: 10) {
                     Image(systemName: "speaker.slash").frame(width: 22)
-                    Text(panel.checkingSound ? "Checking volume…" : "Volume unavailable over DDC/CI")
+                    Text(panel.checkingSound ? L("Checking volume…") : L("Volume unavailable over DDC/CI"))
                         .font(.caption)
                 }.foregroundStyle(.secondary).frame(height: 24)
             }
@@ -121,9 +121,9 @@ private struct OutputMenu: View {
         Menu {
             let devices = audio.devices
             if devices.isEmpty {
-                Text("No connected outputs")
+                Text(L("No connected outputs"))
             } else {
-                Picker("Output", selection: Binding(
+                Picker(L("Output"), selection: Binding(
                     get: { audio.current?.id },
                     set: { id in
                         if let selected = devices.first(where: { $0.id == id }) {
@@ -132,7 +132,7 @@ private struct OutputMenu: View {
                     }
                 )) {
                     if !devices.contains(where: { $0.id == audio.current?.id }) {
-                        Text(audio.current?.name ?? "No active output")
+                        Text(audio.current?.name ?? L("No active output"))
                             .tag(audio.current?.id).disabled(true)
                     }
                     ForEach(devices) { device in
@@ -151,7 +151,7 @@ private struct OutputMenu: View {
                             "x-apple.systempreferences:com.apple.preference.sound?output"]
                 settingsUnavailable = !urls.compactMap(URL.init(string:)).contains { NSWorkspace.shared.open($0) }
             } label: {
-                Label("AirPlay & Sound Settings…", systemImage: "airplayaudio")
+                Label(L("AirPlay & Sound Settings…"), systemImage: "airplayaudio")
             }
         } label: {
             HStack(spacing: 4) {
@@ -164,10 +164,10 @@ private struct OutputMenu: View {
         .menuStyle(.borderlessButton)
         .menuIndicator(.visible)
         .fixedSize(horizontal: false, vertical: true)
-        .accessibilityLabel("Audio output")
+        .accessibilityLabel(L("Audio output"))
         .accessibilityValue(audio.name)
-        .help("Choose audio output · " + audio.name)
-        .alert("Open System Settings → Sound → Output to choose an AirPlay device.",
+        .help(L("Choose audio output · ") + audio.name)
+        .alert(L("Open System Settings → Sound → Output to choose an AirPlay device."),
                isPresented: $settingsUnavailable) { Button("OK") {} }
     }
 }
@@ -180,7 +180,7 @@ private struct SystemVolume: View {
 
     var body: some View {
         let muted = level.muted == true
-        LevelRow(title: "System volume, " + output.name,
+        LevelRow(title: L("System volume, ") + output.name,
                  icon: muted || level.volume == 0 ? "speaker.slash.fill" : "speaker.wave.2.fill",
                  color: .teal,
                  level: Binding(get: { level.volume }, set: {
@@ -201,13 +201,13 @@ private struct SoundCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 10) {
-                Text("Sound").font(.headline).fixedSize()
+                Text(L("Sound")).font(.headline).fixedSize()
                 Spacer(minLength: 0)
                 OutputMenu(audio: audio)
             }
             Group {
                 if let pending = audio.pending {
-                    Label("Switching to " + pending.name + "…", systemImage: "clock")
+                    Label(L("Switching to ") + pending.name + "…", systemImage: "clock")
                 } else if let output = audio.current {
                     if let index = output.displayIndex(in: panels.map(\.name)) {
                         MonitorVolume(panel: panels[index], output: output, audio: audio)
@@ -215,10 +215,10 @@ private struct SoundCard: View {
                     } else if let level = audio.level {
                         SystemVolume(audio: audio, output: output, level: level).id(output.id)
                     } else {
-                        Label("Volume unavailable for this output", systemImage: "speaker.slash")
+                        Label(L("Volume unavailable for this output"), systemImage: "speaker.slash")
                     }
                 } else {
-                    Text("No active audio output")
+                    Text(L("No active audio output"))
                 }
             }
             .frame(minHeight: 24)
@@ -282,7 +282,7 @@ private struct WorkspaceBar: View {
     var body: some View {
         HStack(spacing: 6) {
             if desk.data.profiles.isEmpty {
-                Button(action: desk.settings) { Label(L("Set up profiles"), systemImage: "square.stack.3d.up") }
+                Button { desk.section = 1; desk.settings() } label: { Label(L("Set up profiles"), systemImage: "square.stack.3d.up") }
                     .buttonStyle(.borderless)
             } else {
                 ScrollView(.horizontal, showsIndicators: false) {
@@ -299,7 +299,7 @@ private struct WorkspaceBar: View {
             }
             Spacer(minLength: 0)
             if updates.available != nil {
-                Button(action: desk.settings) { Image(systemName: "arrow.down.circle.fill") }
+                Button { desk.section = 3; desk.settings() } label: { Image(systemName: "arrow.down.circle.fill") }
                     .help(updates.status).buttonStyle(.borderless)
             }
         }.font(.callout)
@@ -327,70 +327,71 @@ struct Popover: View {
                 Text("TwinDial").font(.system(size: 16, weight: .bold, design: .rounded))
                 Spacer()
                 Button(action: controls.detect) { Image(systemName: "arrow.clockwise").frame(width: 22, height: 22) }
-                    .buttonStyle(.borderless).accessibilityLabel("Refresh displays")
-                    .help("Refresh displays and retry DDC/CI")
+                    .buttonStyle(.borderless).accessibilityLabel(L("Refresh displays"))
+                    .help(L("Refresh displays and retry DDC/CI"))
             }
             WorkspaceBar(desk: desk, updates: desk.updates)
             if desk.data.showSound { SoundCard(audio: audio, panels: controls.panels, desk: desk) }
             if desk.data.showDisplays {
-            VStack(alignment: .leading, spacing: 10) {
-                HStack {
-                    Text("Brightness").font(.headline)
-                    Spacer()
-                    if controls.panels.count > 1 {
-                        Button { desk.data.linked.toggle() } label: {
-                            Image(systemName: desk.data.linked ? "link.circle.fill" : "link")
-                                .foregroundStyle(desk.data.linked ? Color.accentColor : Color.secondary)
-                        }.buttonStyle(.plain).help(L("Link brightness"))
-                    }
-                }
-                if controls.panels.isEmpty {
-                    Label("Connect an external display in extended mode.", systemImage: "display")
-                        .foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading)
-                } else {
-                    let rows = VStack(spacing: 9) {
-                        ForEach(controls.panels) { panel in
-                            if panel.id != controls.panels.first?.id { Divider() }
-                            BrightnessRow(panel: panel)
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack {
+                        Text(L("Brightness")).font(.headline)
+                        Spacer()
+                        if controls.panels.count > 1 {
+                            Button { desk.data.linked.toggle() } label: {
+                                Image(systemName: desk.data.linked ? "link.circle.fill" : "link")
+                                    .foregroundStyle(desk.data.linked ? Color.accentColor : Color.secondary)
+                            }.buttonStyle(.plain).help(L("Link brightness"))
                         }
                     }
-                    if controls.panels.count > 2 {
-                        ScrollView { rows }.frame(height: 202)
-                    } else { rows }
+                    if controls.panels.isEmpty {
+                        Label(L("Connect an external display in extended mode."), systemImage: "display")
+                            .foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading)
+                    } else {
+                        let rows = VStack(spacing: 9) {
+                            ForEach(controls.panels) { panel in
+                                if panel.id != controls.panels.first?.id { Divider() }
+                                BrightnessRow(panel: panel)
+                            }
+                        }
+                        if controls.panels.count > 2 {
+                            ScrollView { rows }.frame(height: 202)
+                        } else { rows }
+                    }
                 }
-            }
-            .controlCard()
+                .controlCard()
             }
             if desk.data.showAwake {
-            AwakeRow(awake: awake)
-                .padding(11)
-                .background((awake.active ? Color.orange : Color.secondary).opacity(awake.active ? 0.13 : 0.07),
-                            in: RoundedRectangle(cornerRadius: 12))
+                AwakeRow(awake: awake)
+                    .padding(11)
+                    .background((awake.active ? Color.orange : Color.secondary).opacity(awake.active ? 0.13 : 0.07),
+                                in: RoundedRectangle(cornerRadius: 12))
             }
             if !controls.listening {
                 HStack {
-                    Text(controls.trusted ? "Media keys disconnected" : "Allow Accessibility for media keys")
+                    Text(controls.trusted ? L("Media keys disconnected") : L("Allow Accessibility for media keys"))
                         .font(.caption).fixedSize(horizontal: false, vertical: true)
                     Spacer()
-                    Button(controls.trusted ? "Retry" : "Enable…", action: controls.request).controlSize(.small)
+                    Button(controls.trusted ? L("Retry") : L("Enable…"), action: controls.request).controlSize(.small)
                 }
             }
             Divider()
             HStack(spacing: 9) {
-                Toggle("Open at login", isOn: Binding(get: { controls.login }, set: { controls.setLogin($0) }))
+                Toggle(L("Open at login"), isOn: Binding(get: { controls.login }, set: { controls.setLogin($0) }))
                     .toggleStyle(.checkbox).controlSize(.small)
                 Spacer()
                 if controls.listening {
-                    Image(systemName: "keyboard").help("Media keys active · Brightness follows the pointer")
-                        .accessibilityLabel("Media keys active")
+                    Image(systemName: "keyboard").help(L("Media keys active · Brightness follows the pointer"))
+                        .accessibilityLabel(L("Media keys active"))
                 }
                 Button(action: desk.settings) { Image(systemName: "gearshape") }
                     .buttonStyle(.plain).help(L("Settings"))
-                Button("Quit") { NSApplication.shared.terminate(nil) }
+                Button(L("Quit")) { NSApplication.shared.terminate(nil) }
                     .buttonStyle(.borderless).keyboardShortcut("q")
             }.font(.callout).foregroundStyle(.secondary)
             if !controls.loginError.isEmpty { Text(controls.loginError).font(.caption) }
         }
+        .id(desk.language)
         .environmentObject(controls.hud)
         .environmentObject(desk)
         .padding(15).frame(width: 390)

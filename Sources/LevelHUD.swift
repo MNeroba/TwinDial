@@ -24,8 +24,8 @@ struct LevelDisplay: Equatable {
     }
 
     var label: String {
-        guard let value else { return "Unconfirmed" }
-        return muted ? "Muted" : value.formatted(.percent.precision(.fractionLength(0)))
+        guard let value else { return L("Unconfirmed") }
+        return muted ? L("Muted") : value.formatted(.percent.precision(.fractionLength(0)))
     }
 
     // Fractional segments still show a change for Shift-Option adjustments.
@@ -68,7 +68,7 @@ private struct LevelView: View {
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 24))
         .overlay(RoundedRectangle(cornerRadius: 24).strokeBorder(.primary.opacity(0.12)))
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel((level.kind == .brightness ? "Brightness, " : "Volume, ") + level.name)
+        .accessibilityLabel((level.kind == .brightness ? L("Brightness, ") : L("Volume, ")) + level.name)
         .accessibilityValue(level.label)
     }
 }

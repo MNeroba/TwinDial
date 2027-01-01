@@ -49,7 +49,7 @@ final class Panel: ObservableObject, Identifiable {
         }
     }
 
-    var extended = true
+    @Published var extended = true
     var floor: Float { extended && (route == .ddc || route == .hdr) ? -0.90 : 0 }
     private func bounded(_ value: Float, for level: Level) -> Float {
         level === light && value.isFinite ? max(floor, min(value, 1)) : Dial.clamp(value)
@@ -223,7 +223,7 @@ final class Panel: ObservableObject, Identifiable {
                     shade()
                 } else {
                     route = .dim
-                    if brightness < 0 { brightness = 1 + brightness / 0.90 }
+                    if brightness < 0 { brightness = Dial.clamp(1 + brightness / 0.90) }
                     else if previous != .dim && overlay == nil { brightness = 1 }
                     dim(brightness)
                     missing.append(light)
@@ -386,8 +386,8 @@ final class Panel: ObservableObject, Identifiable {
                 if level === light { shade() }
                 let tolerance = useNative ? 0.035 : max(0.035, 0.5 / Float(level.maximum))
                 if abs(actual - requested) > tolerance {
-                    if level === light { brightnessError = "Display returned a different brightness." }
-                    else { volumeError = "Display returned a different volume." }
+                    if level === light { brightnessError = L("Display returned a different brightness.") }
+                    else { volumeError = L("Display returned a different volume.") }
                 }
                 level.feedback?(level.confirmed)
                 level.feedback = nil
@@ -417,10 +417,10 @@ final class Panel: ObservableObject, Identifiable {
         if level === light {
             brightness = light.confirmed
             shade()
-            brightnessError = "Brightness unconfirmed. Last known level shown."
+            brightnessError = L("Brightness unconfirmed. Last known level shown.")
         } else {
             volume = nil
-            volumeError = "Volume unavailable. Check DDC/CI."
+            volumeError = L("Volume unavailable. Check DDC/CI.")
         }
         let message = level === light ? brightnessError : volumeError
         log.error("Level unconfirmed: \(message, privacy: .public)")

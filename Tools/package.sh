@@ -5,10 +5,7 @@ version=$(plutil -extract CFBundleShortVersionString raw Info.plist)
 name="TwinDial-$version-macos-arm64"
 mkdir -p .build/image .build/release
 ditto -x -k .build/TwinDial.zip .build/image
-verifydir=$(mktemp -d)
-cp .build/TwinDial.zip "$verifydir/"
-bash Tools/Update.sh "$verifydir" "$version" check
-rm -rf "$verifydir"
+bash Tests/Update.sh
 swift Tools/DiskArt.swift
 python3 -m venv .build/packager
 .build/packager/bin/pip install --disable-pip-version-check dmgbuild==1.6.7

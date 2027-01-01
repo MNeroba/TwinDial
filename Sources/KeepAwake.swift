@@ -79,7 +79,6 @@ final class KeepAwake: NSObject, ObservableObject {
     @Published private(set) var limit: SessionLimit = .none
     @Published private(set) var locked = false
     var allowLocked = false
-    var sessionID = UUID()
     private var monitor: Task<Void, Never>?
     private let driver: PowerRequest?
     private var power: PowerRequest { driver ?? .live(mode) }
@@ -132,13 +131,13 @@ final class KeepAwake: NSObject, ObservableObject {
         guard releasePending() else { return }
         let timeout = until.map { max(1, $0.timeIntervalSinceNow) } ?? secondsFor(duration)
         guard let id = (driver ?? .live(next)).acquire(timeout) else {
-            error = "macOS could not start Keep Awake."
+            error = L("macOS could not start Keep Awake.")
             return
         }
         // Preserve the original deadline and assertion until replacement succeeds.
         if let old = assertion, !power.release(old) {
             if !power.release(id) { pendingRelease = id }
-            error = "Could not replace Keep Awake. Retry or quit TwinDial."
+            error = L("Could not replace Keep Awake. Retry or quit TwinDial.")
             return
         }
         expiry?.cancel()
@@ -148,7 +147,6 @@ final class KeepAwake: NSObject, ObservableObject {
         assertion = id
         mode = next
         limit = condition
-        sessionID = UUID()
         interval = duration
         monitor?.cancel()
         if condition != .none {
@@ -175,7 +173,7 @@ final class KeepAwake: NSObject, ObservableObject {
     private func releasePending() -> Bool {
         guard let id = pendingRelease else { return true }
         guard power.release(id) else {
-            error = "Could not release Keep Awake. Retry or quit TwinDial."
+            error = L("Could not release Keep Awake. Retry or quit TwinDial.")
             return false
         }
         pendingRelease = nil
@@ -185,7 +183,7 @@ final class KeepAwake: NSObject, ObservableObject {
     @objc func stop() {
         guard releasePending(), let id = assertion else { return }
         guard power.release(id) else {
-            error = "Could not release Keep Awake. Retry or quit TwinDial."
+            error = L("Could not release Keep Awake. Retry or quit TwinDial.")
             return
         }
         expiry?.cancel()

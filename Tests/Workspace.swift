@@ -4,6 +4,15 @@ import CryptoKit
 @main
 struct WorkspaceTests {
     static func main() throws {
+        for (key, pair) in Language.terms {
+            precondition(!pair.ru.isEmpty && !pair.lv.isEmpty)
+            precondition(Language.text(key, code: "en") == key)
+            precondition(Language.text(key, code: "ru") == pair.ru)
+            precondition(Language.text(key, code: "lv") == pair.lv)
+        }
+        for item in DeskRule.Trigger.allCases { precondition(Language.terms[item.rawValue] != nil) }
+        precondition(Language.text("Brightness", code: "ru") == "Яркость")
+        precondition(Language.text("Brightness", code: "lv") == "Spilgtums")
         var p = DeskProfile(name: "Night")
         p.lights["display"] = -0.5
         p.awake = .system

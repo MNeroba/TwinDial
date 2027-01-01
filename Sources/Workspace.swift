@@ -66,6 +66,7 @@ final class Workspace: ObservableObject {
             if oldValue.rules != data.rules || oldValue.automation != data.automation { previous = nil }
         }
     }
+    @Published var section = 0
     @Published var last: UUID?
     @Published var message = ""
     @Published var inputs: [AudioOutput] = []
@@ -79,6 +80,7 @@ final class Workspace: ObservableObject {
     var settings: () -> Void = {}
     private var previous: DeskSnapshot?
     private var applying: Task<Void, Never>?
+    private var switchingInput: Task<Void, Never>?
     private var nextBattery = Date.distantPast
     private var lastDevice = ""
     private var bindings = Set<AnyCancellable>()
@@ -101,7 +103,10 @@ final class Workspace: ObservableObject {
             for panel in panels { panel.extended = !self.data.standard.contains(panel.deskKey) }
         }.store(in: &bindings)
         controls.linked = { [weak self] in self?.data.linked == true }
-        audio.$current.dropFirst().sink { [weak self] _ in self?.battery = "" }.store(in: &bindings)
+        audio.$current.dropFirst().sink { [weak self] _ in
+            self?.battery = ""
+            self?.nextBattery = .distantPast
+        }.store(in: &bindings)
         installKeys()
         refreshInputs()
         Task { [weak self] in
@@ -163,8 +168,10 @@ final class Workspace: ObservableObject {
 
     func selectMic(_ mic: AudioOutput, mute: Bool? = nil) {
         guard AudioOutputInfo.selectInput(mic) else { message = L("Microphone unavailable"); return }
-        Task {
-            try? await Task.sleep(for: .milliseconds(300))
+        switchingInput?.cancel()
+        switchingInput = Task {
+            do { try await Task.sleep(for: .milliseconds(300)) } catch { return }
+            guard !awake.locked else { return }
             refreshInputs()
             guard input?.id == mic.id else { message = L("Microphone unavailable"); return }
             if let mute { setMic(mic, mute) }
@@ -195,7 +202,7 @@ final class Workspace: ObservableObject {
 
     private func tick() async {
         if data.automaticChecks { updates.scheduled(install: data.automaticInstall) }
-        if expanded { refreshInputs() }
+        if expanded && data.showSound && data.showMic { refreshInputs() }
         guard data.automation, data.rules.contains(where: \.enabled), !awake.locked else {
             previous = nil
             return
@@ -236,18 +243,25 @@ final class Workspace: ObservableObject {
         }
         p.input = input?.id.uid ?? ""
         p.micMuted = micMuted
-        if awake.active { p.awake = awake.mode; p.duration = awake.interval ?? .indefinitely }
+        if awake.active {
+            p.awake = awake.mode
+            // A PID or a download is session-specific. Never turn it into an unlimited profile.
+            p.duration = awake.limit == .none && !(awake.timed && awake.interval == .indefinitely)
+                ? (awake.interval ?? .indefinitely) : .hour
+        }
         return p
     }
 
     func apply(_ p: DeskProfile) {
         guard !awake.locked else { return }
+        switchingInput?.cancel()
         applying?.cancel()
         last = p.id
         message = ""
         if let mode = p.awake { awake.start(p.duration, mode: mode) } else { awake.stop() }
         applying = Task {
-            var pending = p.lights
+            var pending = p.lights.filter { entry in controls.panels.contains { $0.deskKey == entry.key } }
+            if pending.count != p.lights.count { message = L("Some devices are unavailable") }
             for _ in 0..<30 {
                 guard !Task.isCancelled, !awake.locked else { return }
                 let panels = controls.panels

@@ -88,7 +88,7 @@ final class Controls: NSObject, ObservableObject {
         checkAccess()
         let status = SMAppService.mainApp.status
         login = status == .enabled
-        loginError = status == .requiresApproval ? "Allow TwinDial in Login Items." : ""
+        loginError = status == .requiresApproval ? L("Allow TwinDial in Login Items.") : ""
         for item in panels { item.refresh() }
     }
 
@@ -136,7 +136,7 @@ final class Controls: NSObject, ObservableObject {
         do {
             if enabled { try SMAppService.mainApp.register() }
             else { try SMAppService.mainApp.unregister() }
-            loginError = SMAppService.mainApp.status == .requiresApproval ? "Allow TwinDial in Login Items." : ""
+            loginError = SMAppService.mainApp.status == .requiresApproval ? L("Allow TwinDial in Login Items.") : ""
         } catch { loginError = error.localizedDescription }
         login = SMAppService.mainApp.status == .enabled
     }
@@ -205,7 +205,7 @@ final class MenuBarController: NSObject, NSApplicationDelegate {
             button?.image = active
                 ? NSImage(systemSymbolName: "cup.and.saucer.fill", accessibilityDescription: "TwinDial, Keep Awake active")
                 : StatusIcon.standard
-            button?.toolTip = active ? "Right-click to stop Keep Awake" : "Right-click to keep awake indefinitely"
+            button?.toolTip = active ? L("Right-click to stop Keep Awake") : L("Right-click to keep awake indefinitely")
         }
     }
 

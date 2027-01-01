@@ -4,7 +4,6 @@ struct Preferences: View {
     @ObservedObject var desk: Workspace
     @ObservedObject var controls: Controls
     @ObservedObject var audio: AudioOutputs
-    @State private var section = 0
     @State private var editing: DeskProfile?
     @State private var rule: DeskRule?
     @State private var deleting: DeskProfile?
@@ -18,7 +17,7 @@ struct Preferences: View {
                     Text(desk.updates.version).font(.caption).foregroundStyle(.secondary)
                 }
                 Spacer()
-                Picker("", selection: $section) {
+                Picker("", selection: $desk.section) {
                     Text(L("General")).tag(0)
                     Text(L("Profiles")).tag(1)
                     Text(L("Automation")).tag(2)
@@ -27,13 +26,13 @@ struct Preferences: View {
             }.padding()
             Divider()
             Form {
-                switch section {
+                switch desk.section {
                 case 1: profiles
                 case 2: automation
                 case 3: UpdateSettings(desk: desk, updates: desk.updates)
                 default: general
                 }
-            }.formStyle(.grouped)
+            }.formStyle(.grouped).id(desk.language)
         }
         .frame(width: 660, height: 540)
         .sheet(item: $editing) { item in
@@ -77,7 +76,7 @@ struct Preferences: View {
             Section(L("Displays")) {
                 Toggle(L("Link brightness"), isOn: $desk.data.linked)
                 ForEach(controls.panels) { panel in
-                    Toggle("Extra Dim · " + panel.name, isOn: desk.extensionBinding(panel))
+                    Toggle(L("Extra Dim") + " · " + panel.name, isOn: desk.extensionBinding(panel))
                 }
             }
         }
