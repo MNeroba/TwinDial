@@ -32,7 +32,7 @@ struct InterfaceTests {
         desk.micMuted = false
         for code in ["en", "ru", "lv"] {
             desk.language = code
-            for section in 0...6 {
+            for section in 0...7 {
                 desk.section = section
                 let frame = size(Preferences(desk: desk, controls: controls, audio: controls.audio))
                 precondition(frame.width == 770)
@@ -78,6 +78,30 @@ struct InterfaceTests {
         desk.apply(profile)
         desk.evaluate(idle)
         precondition(desk.last == profile.id, "Manual profile cancels restore")
+        var morning = DeskProfile(name: "Morning")
+        morning.awake = .display
+        let hours = DeskRule(profile: morning.id, trigger: .window, minute: 480, priority: 10, restore: true, endMinute: 1080)
+        var high = trigger
+        high.priority = 50
+        high.trigger = .running
+        desk.data = DeskData(profiles: [morning, work], rules: [hours, high])
+        running.minute = 475
+        desk.evaluate(running)
+        precondition(desk.last == work.id)
+        running.minute = 480
+        desk.evaluate(running)
+        precondition(desk.last == work.id)
+        running.apps = []
+        running.minute = 540
+        desk.evaluate(running)
+        precondition(desk.last == morning.id && awake.mode == .display)
+        awake.start(.five, mode: .system)
+        running.minute = 1080
+        desk.evaluate(running)
+        precondition(awake.mode == .system && awake.interval == .five, "Preserve manual timer")
+        desk.apply(desk.newProfile())
+        precondition(awake.interval == .five)
+        awake.stop()
         print("Automation lifecycle checks passed")
     }
 }

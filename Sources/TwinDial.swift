@@ -67,7 +67,18 @@ final class Controls: NSObject, ObservableObject {
         }
     }
 
+    @Published var refreshing = false
+    private var refreshIndicator: Task<Void, Never>?
     func detect() {
+        refreshing = true
+        refreshIndicator?.cancel()
+        refreshIndicator = Task { [weak self] in
+            for _ in 0..<75 {
+                do { try await Task.sleep(for: .milliseconds(200)) } catch { return }
+                if self?.panels.contains(where: { $0.checkingSound }) != true { break }
+            }
+            self?.refreshing = false
+        }
         let old = panels
         var next: [Panel] = []
         for screen in NSScreen.screens {
@@ -197,6 +208,7 @@ final class MenuBarController: NSObject, NSApplicationDelegate, NSPopoverDelegat
     }
     private var item: NSStatusItem?
     private var observers = Set<AnyCancellable>()
+    private var tooltip: Task<Void, Never>?
     private var countdown: Task<Void, Never>?
 
     private func updateClock() {
@@ -281,6 +293,24 @@ final class MenuBarController: NSObject, NSApplicationDelegate, NSPopoverDelegat
         button.action = #selector(clicked(_:))
         button.sendAction(on: [.leftMouseUp, .rightMouseUp])
         panel.delegate = self
+        tooltip = Task { [weak self, weak button] in
+            while !Task.isCancelled {
+                guard let self, let button else { return }
+                var lines = ["TwinDial"]
+                if let p = self.desk.data.profiles.first(where: { $0.id == self.desk.last }) {
+                    lines.append(p.name + (self.desk.modified ? " •" : ""))
+                }
+                if let out = self.controls.audio.current {
+                    lines.append(out.name + (self.controls.audio.level.map { " · " + $0.volume.formatted(.percent.precision(.fractionLength(0))) } ?? ""))
+                }
+                if self.desk.micMuted == true { lines.append(L("Microphone") + " · " + L("Muted")) }
+                if self.awake.active {
+                    lines.append(L(self.awake.mode.rawValue) + " · " + (self.awake.limit == .none ? self.awake.remaining : self.awake.limit.title))
+                } else { lines.append(L("Keep Awake") + " ⌥ + " + L("Click")) }
+                button.toolTip = lines.joined(separator: "\n")
+                do { try await Task.sleep(for: .seconds(3)) } catch { return }
+            }
+        }
         desk.$pinned.sink { [weak self] value in
             self?.stylePanel(pinned: value)
         }.store(in: &observers)

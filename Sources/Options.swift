@@ -65,6 +65,11 @@ struct AudioSettings: View {
                 }
             }
         }
+        Section(L("Device preferences")) {
+            ForEach(audio.devices) { out in
+                OutputOptions(desk: desk, options: $options, out: out)
+            }
+        }
         Section(L("Output priority")) {
             Text(L("The first available output wins when a listed device connects or disconnects."))
                 .font(.caption).foregroundStyle(.secondary)
@@ -121,6 +126,11 @@ struct AwakeSettings: View {
         }
         Section(L("Activity thresholds")) {
             PercentOption(title: "CPU", value: $options.cpu, range: 5...95)
+            Picker(L("Network interface"), selection: Binding(get: { options.interface ?? "" }, set: { options.interface = $0 })) {
+                Text(L("All interfaces")).tag("")
+                let names = Set(ActivitySample.read(network: true)?.traffic.keys.map { $0 } ?? []).union([options.interface ?? ""])
+                ForEach(names.filter { !$0.isEmpty }.sorted(), id: \.self) { Text($0).tag($0) }
+            }
             Stepper(L("Network") + " · \(options.network) KiB/s", value: $options.network, in: 25...5000, step: 25)
             Stepper(L("Idle time") + " · \(options.grace) s", value: $options.grace, in: 15...600, step: 15)
         }
@@ -155,6 +165,8 @@ struct AppearanceSettings: View {
     var body: some View {
         Section(L("Appearance")) {
             Toggle(L("Compact mode"), isOn: $options.compact)
+            Toggle(L("Scroll to adjust"), isOn: Binding(get: { options.wheel != false }, set: { options.wheel = $0 }))
+            Toggle(L("Set up profiles"), isOn: Binding(get: { options.hideSetup != true }, set: { options.hideSetup = !$0 }))
             PercentOption(title: L("Panel opacity"), value: $options.opacity, range: 60...100)
         }
         Section(L("Section order")) {
@@ -189,6 +201,40 @@ struct AppearanceSettings: View {
             Stepper(L("Duration") + " · " + String(format: "%.1f s", Double(options.hudDelay)/10),
                     value: $options.hudDelay, in: 5...50)
             Button(L("Preview")) { desk.controls.hud.systemVolume("TwinDial", muted: false)(0.65) }
+        }
+    }
+}
+
+private struct OutputOptions: View {
+    @ObservedObject var desk: Workspace
+    @Binding var options: DeskOptions
+    let out: AudioOutput
+    private var policy: DevicePolicy { options.perDevice?[out.id.uid] ?? DevicePolicy() }
+    private func change(_ update: (inout DevicePolicy) -> Void) {
+        var all = options.perDevice ?? [:], next = policy
+        update(&next)
+        all[out.id.uid] = next
+        options.perDevice = all
+    }
+    var body: some View {
+        DisclosureGroup(out.name) {
+            Toggle(L("Custom initial cap"), isOn: Binding(get: { policy.cap != nil }, set: { on in
+                change { $0.cap = on ? options.cap : nil }
+            }))
+            if let cap = policy.cap {
+                Stepper(L("Volume") + " · \(cap)%", value: Binding(get: { cap }, set: { v in change { $0.cap = v } }),
+                        in: 5...100, step: 5)
+            }
+            if out.transport == .bluetooth {
+                Toggle(L("Treat as headphones"), isOn: Binding(get: { policy.headphones != false },
+                    set: { v in change { $0.headphones = v } }))
+            }
+            Picker(L("Microphone"), selection: Binding(get: { policy.input ?? "*" },
+                set: { v in change { $0.input = v == "*" ? nil : v } })) {
+                Text(L("Default")).tag("*")
+                Text(L("Unchanged")).tag("")
+                ForEach(desk.inputs) { Text($0.menuName(in: desk.inputs)).tag($0.id.uid) }
+            }
         }
     }
 }

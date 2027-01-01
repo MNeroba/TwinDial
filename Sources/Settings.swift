@@ -4,14 +4,13 @@ struct Preferences: View {
     @ObservedObject var desk: Workspace
     @ObservedObject var controls: Controls
     @ObservedObject var audio: AudioOutputs
-    @State private var editing: DeskProfile?
     @State private var rule: DeskRule?
-    @State private var deleting: DeskProfile?
+    @State private var deletingRule: UUID?
 
     private let tabs: [(Int, String, String)] = [
         (0,"General","gearshape"), (4,"Audio","headphones"), (5,"Keep Awake","cup.and.saucer"),
         (1,"Profiles","square.stack.3d.up"), (2,"Automation","bolt"), (6,"Appearance","slider.horizontal.3"),
-        (3,"Updates","arrow.down.circle")
+        (3,"Updates","arrow.down.circle"), (7,"Diagnostics","stethoscope")
     ]
 
     var body: some View {
@@ -49,6 +48,7 @@ struct Preferences: View {
                     case 3: UpdateSettings(desk: desk, updates: desk.updates)
                     case 4: AudioSettings(desk: desk, audio: audio, options: $desk.data.preferences)
                     case 5: AwakeSettings(desk: desk, options: $desk.data.preferences)
+                    case 7: Diagnostics(desk: desk, controls: controls, audio: audio, updates: desk.updates)
                     case 6: AppearanceSettings(desk: desk, options: $desk.data.preferences)
                     default: general
                     }
@@ -56,15 +56,21 @@ struct Preferences: View {
             }
         }
         .frame(width: 770, height: 550)
-        .sheet(item: $editing) { item in
+        .sheet(item: $desk.editRequest) { item in
             ProfileEditor(desk: desk, audio: audio, controls: controls, profile: item)
         }
         .sheet(item: $rule) { item in
             RuleEditor(desk: desk, audio: audio, controls: controls, rule: item)
         }
-        .alert(L("Delete profile and its rules?"), isPresented: Binding(get: { deleting != nil }, set: {
-            if !$0 { deleting = nil }
-        }), presenting: deleting) { p in
+        .alert(L("Delete rule?"), isPresented: Binding(get: { deletingRule != nil }, set: {
+            if !$0 { deletingRule = nil }
+        }), presenting: deletingRule) { id in
+            Button(L("Delete"), role: .destructive) { desk.data.rules.removeAll { $0.id == id } }
+            Button(L("Cancel"), role: .cancel) {}
+        }
+        .alert(L("Delete profile and its rules?"), isPresented: Binding(get: { desk.deleteRequest != nil }, set: {
+            if !$0 { desk.deleteRequest = nil }
+        }), presenting: desk.deleteRequest) { p in
             Button(L("Delete"), role: .destructive) {
                 desk.data.rules.removeAll { $0.profile == p.id }
                 desk.data.profiles.removeAll { $0.id == p.id }
@@ -77,6 +83,12 @@ struct Preferences: View {
     private var general: some View {
         Group {
             Section(L("Menu bar")) {
+                Toggle(L("Open at login"), isOn: Binding(get: { controls.login }, set: { controls.setLogin($0) }))
+                if !controls.loginError.isEmpty { Text(controls.loginError).foregroundStyle(.orange) }
+                if !controls.listening {
+                    Button(L("Allow Accessibility for media keys")) { controls.request() }
+                    Text(L("Sliders work without Accessibility.")).font(.caption).foregroundStyle(.secondary)
+                }
                 Picker(L("Language"), selection: $desk.language) {
                     Text(L("System")).tag("auto")
                     Text("English").tag("en")
@@ -84,16 +96,30 @@ struct Preferences: View {
                     Text("Latviešu").tag("lv")
                 }
                 Toggle(L("Sound"), isOn: $desk.data.showSound)
-                Toggle(L("Microphone"), isOn: $desk.data.showMic)
-                Toggle(L("Bluetooth battery when available"), isOn: $desk.data.showBattery)
+                Toggle(L("Microphone"), isOn: $desk.data.showMic).disabled(!desk.data.showSound)
+                Toggle(L("Bluetooth battery when available"), isOn: $desk.data.showBattery).disabled(!desk.data.showSound)
                 Toggle(L("Brightness"), isOn: $desk.data.showDisplays)
                 Toggle(L("Keep Awake"), isOn: $desk.data.showAwake)
             }
             Section(L("Displays")) {
                 Toggle(L("Link brightness"), isOn: $desk.data.linked)
+                if desk.data.linked {
+                    Picker(L("Mode"), selection: Binding(get: { desk.data.preferences.absoluteLink == true },
+                           set: { desk.data.preferences.absoluteLink = $0 })) {
+                        Text(L("Preserve differences")).tag(false)
+                        Text(L("Same brightness")).tag(true)
+                    }
+                }
                 ForEach(controls.panels) { panel in
                     Toggle(L("Extra Dim") + " · " + panel.name, isOn: desk.extensionBinding(panel))
                 }
+            }
+            Section(L("Settings")) {
+                HStack {
+                    Button(L("Export JSON")) { desk.exportSettings() }
+                    Button(L("Import JSON")) { desk.importSettings() }
+                }
+                if !desk.message.isEmpty { Text(desk.message).font(.caption) }
             }
         }
     }
@@ -102,15 +128,19 @@ struct Preferences: View {
         Section {
             ForEach(desk.data.profiles) { p in
                 HStack {
-                    Label(p.name, systemImage: p.id == desk.last ? "checkmark.circle.fill" : (p.symbol ?? "circle")).foregroundStyle(p.color)
+                    Label(p.name, systemImage: p.id == desk.last ? desk.profileIcon : (p.symbol ?? "circle")).foregroundStyle(p.color)
                     Spacer()
                     if p.hotkey > 0 { Text("⌥⌘" + String(p.hotkey)).foregroundStyle(.secondary) }
                     Button(L("Apply")) { desk.apply(p) }
-                    Button(L("Edit")) { editing = p }
-                    Button(role: .destructive) { deleting = p } label: { Image(systemName: "trash") }
+                    Button(L("Edit")) { desk.editRequest = p }
+                    Menu { ProfileActions(desk: desk, profile: p) } label: {
+                        Image(systemName: p.favorite == true ? "star.fill" : "ellipsis.circle")
+                    }.fixedSize()
+                }.help(desk.description(of: p)).contextMenu {
+                    ProfileActions(desk: desk, profile: p)
                 }
             }
-            Button { editing = desk.capture() } label: { Label(L("Save current setup"), systemImage: "plus.circle") }
+            Button { desk.editRequest = desk.newProfile() } label: { Label(L("Save current setup"), systemImage: "plus.circle") }
             Text(L("Profiles use display and audio identifiers. Missing devices are skipped."))
                 .font(.caption).foregroundStyle(.secondary)
         }
@@ -135,19 +165,11 @@ struct Preferences: View {
             ForEach($desk.data.rules) { $item in
                 HStack {
                     Toggle("", isOn: $item.enabled).labelsHidden()
-                    VStack(alignment: .leading) {
-                        Text(item.conditions.map { L($0.trigger.rawValue) + " " + $0.summary }
-                            .joined(separator: item.any == true ? " ∨ " : " ∧ ")).lineLimit(2)
-                        Text(desk.data.profiles.first(where: { $0.id == item.profile })?.name ?? "–")
-                            .foregroundStyle(.secondary)
-                    }
+                    RuleSummary(desk: desk, rule: item)
                     Spacer()
-                    if item.restore == true { Image(systemName: "arrow.uturn.backward") }
-                    Text("#" + String(item.rank)).foregroundStyle(.secondary)
                     Button(L("Edit")) { rule = item }
                     Button(role: .destructive) {
-                        let id = item.id
-                        desk.data.rules.removeAll { $0.id == id }
+                        deletingRule = item.id
                     } label: { Image(systemName: "trash") }
                 }
             }.onMove { desk.data.rules.move(fromOffsets: $0, toOffset: $1) }
@@ -246,13 +268,23 @@ struct ProfileEditor: View {
                 }
                 sound
                 Section(L("Keep Awake")) {
-                    Picker(L("Mode"), selection: $profile.awake) {
-                        Text(L("Off")).tag(AwakeMode?.none)
-                        ForEach(AwakeMode.allCases, id: \.self) { Text(L($0.rawValue)).tag(Optional($0)) }
+                    Picker(L("Mode"), selection: Binding(get: {
+                        profile.changesAwake ? profile.awake?.rawValue ?? "Off" : "Unchanged"
+                    }, set: { value in
+                        profile.leaveAwake = value == "Unchanged"
+                        profile.awake = AwakeMode(rawValue: value)
+                    })) {
+                        Text(L("Unchanged")).tag("Unchanged")
+                        Text(L("Off")).tag("Off")
+                        ForEach(AwakeMode.allCases, id: \.self) { Text(L($0.rawValue)).tag($0.rawValue) }
                     }
-                    if profile.awake != nil {
-                        Picker(L("Timer"), selection: $profile.duration) {
-                            ForEach(AwakeInterval.allCases, id: \.self) { Text($0.title).tag($0) }
+                    if profile.changesAwake && profile.awake != nil {
+                        Picker(L("Timer"), selection: Binding(get: { profile.seconds == nil ? profile.duration.rawValue : -1 },
+                            set: { if let value = AwakeInterval(rawValue: $0) { profile.duration = value; profile.seconds = nil } })) {
+                            if let seconds = profile.seconds {
+                                Text(String(format: "%d:%02d:%02d", seconds/3600, seconds/60%60, seconds%60)).tag(-1)
+                            }
+                            ForEach(AwakeInterval.allCases, id: \.self) { Text($0.title).tag($0.rawValue) }
                         }
                     }
                 }
@@ -298,7 +330,11 @@ struct ProfileEditor: View {
                     Text(L("Disconnected")).tag(profile.input)
                 }
                 ForEach(desk.inputs) { Text($0.menuName(in: desk.inputs)).tag($0.id.uid) }
-            }.onChange(of: profile.input) { profile.micMuted = nil }
+            }.onChange(of: profile.input) { profile.micMuted = nil; profile.allowUnmute = false }
+            if !profile.input.isEmpty {
+                Toggle(L("Allow automation to activate microphone"), isOn: Binding(
+                    get: { profile.allowUnmute == true }, set: { profile.allowUnmute = $0 }))
+            }
             if let mic = desk.inputs.first(where: { $0.id.uid == profile.input }), AudioOutputInfo.inputMuted(mic) != nil {
                 mutePicker(L("Mute microphone"), $profile.micMuted)
             }
@@ -362,7 +398,13 @@ private struct ConditionEditor: View {
         Section {
             HStack {
                 Picker(L("When"), selection: $condition.trigger) {
-                    ForEach(DeskRule.Trigger.allCases, id: \.self) { Text(L($0.rawValue)).tag($0) }
+                    ForEach([true,false], id: \.self) { event in
+                        Section(L(event ? "Event" : "State")) {
+                            ForEach(DeskRule.Trigger.allCases.filter { RuleCondition(trigger: $0).event == event }, id: \.self) { t in
+                                Text(L(t.rawValue)).tag(t)
+                            }
+                        }
+                    }
                 }.onChange(of: condition.trigger) {
                     condition.value = condition.trigger == .low ? "20" : ""
                     condition.label = ""
@@ -444,8 +486,9 @@ struct RuleEditor: View {
                             Text(L("Any (OR)")).tag(true)
                         }
                     }
-                    Toggle(L("Restore when conditions end"), isOn: Binding(get: { rule.restore == true },
-                           set: { rule.restore = $0 }))
+                    Toggle(L("Restore when conditions end"), isOn: Binding(get: { rule.reversible },
+                           set: { rule.restore = $0 })).disabled(rule.momentary)
+                    if rule.momentary { Text(L("Use a time range for automatic return.")).font(.caption) }
                 }
                 ConditionEditor(desk: desk, audio: audio, controls: controls, condition: $rule.first)
                 ForEach(extras) { $item in
@@ -462,6 +505,7 @@ struct RuleEditor: View {
                 Button(L("Cancel")) { dismiss() }.keyboardShortcut(.cancelAction)
                 Spacer()
                 Button(L("Save")) {
+                    if rule.momentary { rule.restore = false }
                     rule.value = rule.value.trimmingCharacters(in: .whitespacesAndNewlines)
                     rule.extra = rule.extra?.map { condition in
                         var clean = condition

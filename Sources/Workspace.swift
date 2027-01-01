@@ -308,6 +308,9 @@ final class Workspace: ObservableObject {
         if history.count > 50 { history.removeLast() }
     }
 
+    @Published var welcome = false
+    @Published var editRequest: DeskProfile?
+    @Published var deleteRequest: DeskProfile?
     @Published var section = 0
     @Published var last: UUID?
     @Published var message = ""
@@ -337,8 +340,11 @@ final class Workspace: ObservableObject {
         data = DeskData()
         return
         #else
+        let first = UserDefaults.standard.data(forKey: DeskStore.legacy) == nil &&
+            UserDefaults.standard.data(forKey: DeskStore.key) == nil && !UserDefaults.standard.bool(forKey: "intro.v1")
         let loaded = DeskStore.load(.standard)
         data = loaded.0
+        welcome = first
         if loaded.1 { message = L("Settings recovery used. Check profiles.") }
         updateDistance()
         controls.onManual = { [weak self] panel, sound in

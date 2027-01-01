@@ -30,6 +30,7 @@ private struct EditablePercent: View {
     @Binding var level: Float
     let lower: Float
     @State private var editing = false
+    @State private var invalid = false
     @State private var text = ""
     @FocusState private var focus: Bool
 
@@ -44,8 +45,11 @@ private struct EditablePercent: View {
                            Int((lower * 100).rounded())...100 ~= value {
                             level = Float(value) / 100
                             editing = false
-                        } else { NSSound.beep() }
+                        } else { invalid = true; NSSound.beep() }
                     }
+                    .onChange(of: text) { invalid = false }
+                    .overlay(RoundedRectangle(cornerRadius: 4).stroke(invalid ? Color.orange : Color.clear))
+                    .help("\(Int((lower * 100).rounded()))…100%")
                     .onExitCommand { editing = false }
                     .onChange(of: focus) { if !focus { editing = false } }
             } else {
@@ -100,6 +104,7 @@ private struct MeterRow: View {
 
 
 private struct LevelRow: View {
+    @EnvironmentObject private var desk: Workspace
     let title: String
     let icon: String
     let color: Color
@@ -125,7 +130,11 @@ private struct LevelRow: View {
             Slider(value: $level, in: lower...1)
                 .tint(color).accessibilityLabel(title)
                 .accessibilityValue(level.formatted(.percent.precision(.fractionLength(0))))
-                .overlay(ScrollControl { level = min(1, max(lower, level + $0)) })
+                .overlay {
+                    if desk.data.preferences.wheel != false && !(desk.controls.panels.count > 2 && color != .teal) {
+                        ScrollControl { level = min(1, max(lower, level + $0)) }
+                    }
+                }
             EditablePercent(level: $level, lower: lower)
         }
     }
@@ -156,7 +165,7 @@ private struct BrightnessRow: View {
                 }
                 Menu {
                     Toggle(L("Extra Dim"), isOn: desk.extensionBinding(panel)).disabled(panel.route == .dim)
-                    Button(L("Reset to 50%")) { panel.setLight(0.5) }
+                    Button(L("Reset to 50%")) { desk.touchLight(panel); panel.setLight(0.5) }
                     Button(L("Refresh displays")) { panel.refresh(rebind: true) }
                 } label: { Image(systemName: "ellipsis.circle") }
                 .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
@@ -167,8 +176,13 @@ private struct BrightnessRow: View {
             } else {
                 LevelRow(title: L("Brightness, ") + panel.name, icon: panel.brightness < 0 ? "moon.fill" : "sun.max.fill", color: panel.brightness < 0 ? .indigo : .orange,
                          level: Binding(get: { panel.brightness }, set: {
+                             desk.touchLight(panel)
                              if desk.data.linked {
-                                 for other in desk.controls.panels where other !== panel { other.setLight($0) }
+                                 let delta = $0 - panel.brightness
+                                 for other in desk.controls.panels where other !== panel && other.route != .probing {
+                                     desk.touchLight(other)
+                                     other.setLight(desk.data.preferences.absoluteLink == true ? $0 : other.brightness + delta)
+                                 }
                              }
                              panel.setLight($0, feedback: hud.begin(.brightness, name: panel.name, display: panel.id))
                          }), lower: panel.floor)
@@ -181,6 +195,7 @@ private struct BrightnessRow: View {
 }
 
 private struct MonitorVolume: View {
+    @EnvironmentObject private var desk: Workspace
     @EnvironmentObject private var hud: LevelHUD
     @ObservedObject var panel: Panel
     let output: AudioOutput
@@ -193,9 +208,11 @@ private struct MonitorVolume: View {
                          icon: volume == 0 ? "speaker.slash.fill" : "speaker.wave.2.fill",
                          color: .teal, level: Binding(get: { panel.volume ?? 0 }, set: {
                              guard audio.canControl(output) else { return }
+                             desk.touchSound()
                              panel.setSound($0, feedback: hud.begin(.volume, name: panel.name, display: panel.id))
                          }), mute: {
                              guard audio.canControl(output) else { return }
+                             desk.touchSound()
                              panel.mute(feedback: hud.begin(.volume, name: panel.name, display: panel.id))
                          })
             } else if panel.volumeError.isEmpty {
@@ -283,6 +300,7 @@ private struct AudioDeviceMenu: View {
 }
 
 private struct SystemVolume: View {
+    @EnvironmentObject private var desk: Workspace
     @EnvironmentObject private var hud: LevelHUD
     @ObservedObject var audio: AudioOutputs
     let output: AudioOutput
@@ -294,9 +312,11 @@ private struct SystemVolume: View {
                  icon: muted || level.volume == 0 ? "speaker.slash.fill" : "speaker.wave.2.fill",
                  color: .teal,
                  level: Binding(get: { level.volume }, set: {
+                     desk.touchSound()
                      audio.setVolume($0, for: output, feedback: hud.systemVolume(output.name, muted: muted))
                  }),
                  mute: level.muted == nil ? nil : {
+                     desk.touchSound()
                      audio.toggleMute(for: output, feedback: hud.systemVolume(output.name, muted: !muted))
                  },
                  muted: level.muted)
@@ -304,6 +324,14 @@ private struct SystemVolume: View {
 }
 
 private struct SoundCard: View {
+    @State private var details = false
+    private var charge: Int { desk.battery.split(separator: "%").compactMap { Int($0.filter(\.isNumber)) }.min() ?? 100 }
+    private var powerIcon: String {
+        if charge <= 10 { return "battery.0percent" }
+        if charge <= 25 { return "battery.25percent" }
+        if charge <= 50 { return "battery.50percent" }
+        return charge <= 75 ? "battery.75percent" : "battery.100percent"
+    }
     @ObservedObject var audio: AudioOutputs
     let panels: [Panel]
     @ObservedObject var desk: Workspace
@@ -315,7 +343,14 @@ private struct SoundCard: View {
                 Text(L("Sound")).font(.headline).fixedSize()
                 Spacer(minLength: 0)
                 AudioDeviceMenu(direction: .output, devices: audio.devices, current: audio.current,
-                                switching: audio.pending != nil, select: audio.select)
+                                switching: false, select: desk.chooseOutput)
+                if desk.data.preferences.collapsed.contains("Sound") {
+                    if let level = audio.level {
+                        Text(level.muted == true ? L("Muted") : level.volume.formatted(.percent.precision(.fractionLength(0))))
+                            .font(.caption).monospacedDigit()
+                    }
+                    if desk.micMuted == true { Image(systemName: "mic.slash.fill").foregroundStyle(.orange) }
+                }
             }
             if !desk.data.preferences.collapsed.contains("Sound") {
                 Group {
@@ -335,12 +370,13 @@ private struct SoundCard: View {
                     }
                 }
                 .frame(minHeight: 24)
-                if !desk.data.preferences.compact && desk.data.showBattery && !desk.battery.isEmpty {
-                    Label(desk.battery, systemImage: "battery.75percent").font(.caption).foregroundStyle(.secondary)
+                if desk.data.showBattery && !desk.battery.isEmpty && (!desk.data.preferences.compact || charge <= desk.data.preferences.lowCharge) {
+                    Label(desk.battery, systemImage: powerIcon).font(.caption)
+                        .foregroundStyle(charge <= 10 ? Color.red : (charge <= 20 ? Color.orange : Color.secondary))
                 }
                 if desk.data.showMic {
-                    MicrophoneRow(desk: desk)
-                    if !desk.data.preferences.compact && desk.input != nil {
+                    MicrophoneRow(details: $details, desk: desk)
+                    if details && desk.input != nil {
                         if let mic = desk.input, desk.gain != nil {
                             LevelRow(title: L("Input gain"), icon: "mic", color: .teal,
                                      level: Binding(get: { desk.gain ?? 0 }, set: { desk.setGain($0, for: mic) }))
@@ -366,11 +402,15 @@ private extension View {
 }
 
 private struct MicrophoneRow: View {
+    @Binding var details: Bool
     @ObservedObject var desk: Workspace
 
     var body: some View {
         Divider()
         HStack(spacing: 10) {
+            Button { details.toggle() } label: {
+                Image(systemName: details ? "chevron.down" : "chevron.right").font(.caption).frame(width: 15, height: 20)
+            }.buttonStyle(.plain).help(L("Input gain") + " · " + L("Input meter"))
             Text(L("Microphone")).font(.headline).fixedSize()
             if let mic = desk.input, let muted = desk.micMuted {
                 let action = muted ? L("Unmute microphone") : L("Mute microphone")
@@ -394,27 +434,38 @@ private struct MicrophoneRow: View {
 private struct WorkspaceBar: View {
     @ObservedObject var desk: Workspace
     @ObservedObject var updates: Updater
+    private var visible: [DeskProfile] {
+        let all = desk.data.profiles, favorites = all.filter { $0.favorite == true }
+        return Array((favorites.isEmpty ? all : favorites).prefix(3))
+    }
     var body: some View {
+        if !desk.data.profiles.isEmpty || desk.data.preferences.hideSetup != true || updates.available != nil {
         HStack(spacing: 6) {
-            if desk.data.profiles.isEmpty {
+            if desk.data.profiles.isEmpty && desk.data.preferences.hideSetup != true {
                 Button { desk.section = 1; desk.settings() } label: { Label(L("Set up profiles"), systemImage: "square.stack.3d.up") }
                     .buttonStyle(.borderless)
-            } else {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 6) {
-                        ForEach(desk.data.profiles) { p in
-                            Button { desk.apply(p) } label: {
-                                HStack(spacing: 5) {
-                                    if let icon = p.symbol { Image(systemName: icon).foregroundStyle(p.color) }
-                                    Text(p.name).lineLimit(1)
-                                }
-                                .padding(.horizontal, 10).padding(.vertical, 5)
-                                    .background((desk.last == p.id ? p.color : (p.tint == nil ? Color.secondary : p.color))
-                                        .opacity(desk.last == p.id ? 0.26 : 0.11), in: Capsule())
-                            }.buttonStyle(.plain)
+                Button { desk.data.preferences.hideSetup = true } label: { Image(systemName: "xmark") }
+                    .buttonStyle(.plain).help(L("Hide"))
+            } else if !desk.data.profiles.isEmpty {
+                ForEach(visible) { p in
+                    Button { desk.apply(p) } label: {
+                        HStack(spacing: 4) {
+                            if desk.last == p.id {
+                                Image(systemName: desk.profileIcon)
+                            } else if let icon = p.symbol { Image(systemName: icon).foregroundStyle(p.color) }
+                            Text(p.name).lineLimit(1).truncationMode(.tail)
                         }
-                    }
-                }.frame(height: 28)
+                        .padding(.horizontal, 8).padding(.vertical, 5)
+                        .background(p.color.opacity(desk.last == p.id ? 0.26 : 0.10), in: Capsule())
+                    }.buttonStyle(.plain).help(desk.description(of: p))
+                    .contextMenu { ProfileActions(desk: desk, profile: p) }
+                }
+                Menu {
+                    ForEach(desk.data.profiles) { p in Button(p.name) { desk.apply(p) } }
+                    Divider()
+                    Button(L("Profiles")) { desk.section = 1; desk.settings() }
+                } label: { Image(systemName: "ellipsis.circle") }
+                    .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
             }
             Spacer(minLength: 0)
             if updates.available != nil {
@@ -422,6 +473,7 @@ private struct WorkspaceBar: View {
                     .help(updates.status).buttonStyle(.borderless)
             }
         }.font(.callout)
+        }
         if !desk.message.isEmpty {
             HStack {
                 Text(desk.message).font(.caption).foregroundStyle(.orange)
@@ -454,9 +506,14 @@ struct Popover: View {
                 Button { desk.pinned.toggle() } label: {
                     Image(systemName: desk.pinned ? "pin.fill" : "pin")
                 }.buttonStyle(.borderless).help(desk.pinned ? L("Unpin panel") : L("Pin panel"))
-                Button(action: controls.detect) { Image(systemName: "arrow.clockwise").frame(width: 22, height: 22) }
+                Button(action: desk.settings) { Image(systemName: "gearshape") }
+                    .buttonStyle(.borderless).help(L("Settings"))
+                Button(action: controls.detect) { RefreshGlyph(controls: controls) }
                     .buttonStyle(.borderless).accessibilityLabel(L("Refresh displays"))
                     .help(L("Refresh displays and retry DDC/CI"))
+            }
+            if desk.welcome {
+                WelcomeCard(desk: desk, controls: controls)
             }
             WorkspaceBar(desk: desk, updates: desk.updates)
             ForEach(options.order, id: \.self) { name in
@@ -467,7 +524,7 @@ struct Popover: View {
                 default: session
                 }
             }
-            if !controls.listening {
+            if !controls.listening && !desk.welcome {
                 HStack {
                     Text(controls.trusted ? L("Media keys disconnected") : L("Allow Accessibility for media keys"))
                         .font(.caption).fixedSize(horizontal: false, vertical: true)
@@ -475,20 +532,6 @@ struct Popover: View {
                     Button(controls.trusted ? L("Retry") : L("Enable…"), action: controls.request).controlSize(.small)
                 }
             }
-            Divider()
-            HStack(spacing: 9) {
-                Toggle(L("Open at login"), isOn: Binding(get: { controls.login }, set: { controls.setLogin($0) }))
-                    .toggleStyle(.checkbox).controlSize(.small)
-                Spacer()
-                if controls.listening {
-                    Image(systemName: "keyboard").help(L("Media keys active · Brightness follows the pointer"))
-                        .accessibilityLabel(L("Media keys active"))
-                }
-                Button(action: desk.settings) { Image(systemName: "gearshape") }
-                    .buttonStyle(.plain).help(L("Settings"))
-                Button(L("Quit")) { NSApplication.shared.terminate(nil) }
-                    .buttonStyle(.borderless).keyboardShortcut("q")
-            }.font(.callout).foregroundStyle(.secondary)
             if !controls.loginError.isEmpty { Text(controls.loginError).font(.caption) }
         }
         .id(desk.language)
@@ -514,7 +557,11 @@ struct Popover: View {
                         }.buttonStyle(.plain).help(L("Link brightness"))
                     }
                 }
-                if !desk.data.preferences.collapsed.contains("Brightness") {
+                if desk.data.preferences.collapsed.contains("Brightness") {
+                    HStack {
+                        ForEach(controls.panels.prefix(3)) { panel in MiniBrightness(panel: panel) }
+                    }.frame(maxWidth: .infinity, alignment: .trailing)
+                } else {
                     if controls.panels.isEmpty {
                         Label(L("Connect an external display in extended mode."), systemImage: "display")
                             .foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading)
@@ -542,6 +589,13 @@ struct Popover: View {
                 if desk.data.preferences.collapsed.contains("Keep Awake") {
                     Label(L("Keep Awake"), systemImage: "cup.and.saucer").font(.headline)
                     Spacer()
+                    if awake.active {
+                        Image(systemName: awake.mode.icon).help(L(awake.mode.rawValue))
+                        TimelineView(.periodic(from: .now, by: 1)) { _ in
+                            Text(awake.limit == .none ? awake.remaining : awake.limit.title)
+                                .lineLimit(1).font(.caption).monospacedDigit()
+                        }
+                    }
                     Toggle(L("Keep Awake"), isOn: Binding(get: { awake.active }, set: {
                         if $0 != awake.active { awake.toggle() }
                     })).labelsHidden().toggleStyle(.switch).controlSize(.small)
@@ -553,5 +607,23 @@ struct Popover: View {
             .background((awake.active ? Color.orange : Color.secondary).opacity(awake.active ? 0.13 : 0.07),
                         in: RoundedRectangle(cornerRadius: 12))
         }
+    }
+}
+
+private struct MiniBrightness: View {
+    @ObservedObject var panel: Panel
+    var body: some View {
+        Text(panel.route == .probing ? "…" : panel.brightness.formatted(.percent.precision(.fractionLength(0))))
+            .font(.caption).monospacedDigit().help(panel.name)
+    }
+}
+
+private struct RefreshGlyph: View {
+    @ObservedObject var controls: Controls
+    var body: some View {
+        Group {
+            if controls.refreshing { ProgressView().controlSize(.small) }
+            else { Image(systemName: "arrow.clockwise") }
+        }.frame(width: 22, height: 22)
     }
 }
