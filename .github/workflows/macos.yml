@@ -4,16 +4,24 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+    inputs:
+      compatibility:
+        description: Run the macOS 15 compatibility check with Xcode 26.3
+        type: boolean
+        default: false
 permissions:
   contents: read
 jobs:
   verify:
-    runs-on: macos-26
+    runs-on: ${{ (inputs.compatibility || contains(github.event.head_commit.message, '[macos-15]')) && 'macos-15' || 'macos-26' }}
     timeout-minutes: 12
     steps:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
+      - name: Select Xcode 26.3 for compatibility checks
+        if: inputs.compatibility || contains(github.event.head_commit.message, '[macos-15]')
+        run: echo "DEVELOPER_DIR=/Applications/Xcode_26.3.app/Contents/Developer" >> "$GITHUB_ENV"
       - run: bash test.sh
       - run: bash build.sh
       - run: bash Install.command --check
@@ -57,7 +65,8 @@ jobs:
   live-update:
     needs: [verify, publish]
     if: >-
-      !cancelled() && github.ref == 'refs/heads/main' && github.event_name != 'pull_request' &&
+      !cancelled() && !inputs.compatibility && !contains(github.event.head_commit.message, '[macos-15]') &&
+      github.ref == 'refs/heads/main' && github.event_name != 'pull_request' &&
       needs.verify.result == 'success' && (needs.publish.result == 'success' || needs.publish.result == 'skipped')
     runs-on: macos-26
     timeout-minutes: 6
