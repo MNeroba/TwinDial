@@ -34,15 +34,19 @@ struct LevelDisplay: Equatable {
     }
 
     static let size = CGSize(width: 200, height: 190)
-    static func frame(in visible: CGRect) -> CGRect {
+    static func frame(in visible: CGRect, scale: CGFloat = 1, position: String = "Bottom") -> CGRect {
+        let size = CGSize(width: Self.size.width * scale, height: Self.size.height * scale)
         let inset = min(140, max(0, (visible.height - size.height) / 2))
-        return CGRect(x: (visible.midX - size.width / 2).rounded(), y: visible.minY + inset,
+        let y = position == "Center" ? visible.midY - size.height / 2 :
+            (position == "Top" ? visible.maxY - size.height - inset : visible.minY + inset)
+        return CGRect(x: (visible.midX - size.width / 2).rounded(), y: y,
                       width: size.width, height: size.height)
     }
 }
 
 private struct LevelView: View {
     let level: LevelDisplay
+    let scale: CGFloat
 
     var body: some View {
         VStack(spacing: 12) {
@@ -67,6 +71,8 @@ private struct LevelView: View {
         .frame(width: LevelDisplay.size.width, height: LevelDisplay.size.height)
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 24))
         .overlay(RoundedRectangle(cornerRadius: 24).strokeBorder(.primary.opacity(0.12)))
+        .scaleEffect(scale)
+        .frame(width: LevelDisplay.size.width * scale, height: LevelDisplay.size.height * scale)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel((level.kind == .brightness ? L("Brightness, ") : L("Volume, ")) + level.name)
         .accessibilityValue(level.label)
@@ -85,6 +91,9 @@ final class LevelHUD: ObservableObject {
                                          backing: .buffered, defer: true)
     private var hideTask: Task<Void, Never>?
     private var revision = 0
+    var scale: CGFloat = 1
+    var position = "Bottom"
+    var delay = 1200
 
     init() {
         window.level = .statusBar
@@ -123,17 +132,17 @@ final class LevelHUD: ObservableObject {
     private func show(_ level: LevelDisplay, on screen: NSScreen) {
         hideTask?.cancel()
         if let host = window.contentView as? NSHostingView<LevelView> {
-            host.rootView = LevelView(level: level)
+            host.rootView = LevelView(level: level, scale: scale)
         } else {
-            window.contentView = NSHostingView(rootView: LevelView(level: level))
+            window.contentView = NSHostingView(rootView: LevelView(level: level, scale: scale))
         }
-        let frame = LevelDisplay.frame(in: screen.visibleFrame)
+        let frame = LevelDisplay.frame(in: screen.visibleFrame, scale: scale, position: position)
         if window.frame != frame { window.setFrame(frame, display: true) }
         window.alphaValue = 1
         if !window.isVisible { window.orderFrontRegardless() }
-        hideTask = Task { [weak window] in
+        hideTask = Task { [weak window, delay] in
             do {
-                try await Task.sleep(for: .milliseconds(1200))
+                try await Task.sleep(for: .milliseconds(delay))
                 if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
                     for i in (1...10).reversed() {
                         try await Task.sleep(for: .milliseconds(18))
