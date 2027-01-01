@@ -2,12 +2,12 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 mkdir -p .build/cache
-swiftc -swift-version 6 -module-cache-path .build/cache Sources/Language.swift Sources/{KeepAwake,Policy,MediaKey,DDCServiceMatcher,DDCControl}.swift Tests/main.swift -o .build/tests
+swiftc -swift-version 6 -module-cache-path .build/cache Sources/Language.swift Sources/{KeepAwake,Activity,Policy,MediaKey,DDCServiceMatcher,DDCControl}.swift Tests/main.swift -o .build/tests
 .build/tests
 swiftc -parse-as-library -swift-version 6 -module-cache-path .build/cache Sources/Language.swift Sources/{Panel,Policy,LevelHUD}.swift Tests/Recovery.swift -o .build/recovery
 .build/recovery
 swiftc -parse-as-library -swift-version 6 -module-cache-path .build/cache Sources/Language.swift Sources/{AudioOutputInfo,AudioOutputs,Policy}.swift Tests/Audio.swift -o .build/audio-tests
 .build/audio-tests
 bash Tests/Installer.sh
-swiftc -parse-as-library -swift-version 6 -module-cache-path .build/cache Sources/{Profiles,KeepAwake,Language,Updater}.swift Tests/Workspace.swift -o .build/desk-tests
+swiftc -parse-as-library -swift-version 6 -module-cache-path .build/cache Sources/{Profiles,KeepAwake,Activity,Language,Updater}.swift Tests/Workspace.swift -o .build/desk-tests
 .build/desk-tests

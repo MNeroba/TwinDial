@@ -43,6 +43,35 @@ struct WorkspaceTests {
         let encoded = try JSONEncoder().encode(DeskData(profiles: [p], rules: [rule]))
         let decoded = try JSONDecoder().decode(DeskData.self, from: encoded)
         precondition(decoded.profiles == [p] && decoded.rules == [rule])
+        precondition(decoded.options == nil && !decoded.preferences.safe)
+        var upgraded = decoded
+        upgraded.preferences.safe = true
+        upgraded.preferences.remember = true
+        let config = upgraded.preferences
+        precondition(config.initialLevel(0.7, saved: 0.9, headphones: true) == 0.4)
+        precondition(config.initialLevel(0.2, saved: nil, headphones: true) == 0.2)
+        precondition(config.initialLevel(0.7, saved: 0.9, headphones: false) == 0.9)
+        let roundTrip = try JSONDecoder().decode(DeskData.self, from: JSONEncoder().encode(upgraded))
+        precondition(roundTrip.profiles == decoded.profiles && roundTrip.options == config)
+        var night = DeskRule(profile: p.id, trigger: .window, minute: 1320)
+        night.endMinute = 360
+        night.days = [6]
+        var late = DeskSnapshot(minute: 90, weekday: 7)
+        precondition(night.matches(late))
+        late.minute = 360
+        precondition(!night.matches(late))
+        late.minute = 100
+        night.extra = [RuleCondition(trigger: .audio, value: "headphones")]
+        precondition(!night.matches(late))
+        night.any = true
+        precondition(night.matches(late))
+        var critical = DeskRule(profile: p.id, trigger: .low, value: "20")
+        critical.priority = 9
+        late.charge = 19
+        precondition(DeskRule.winner([night, critical], previous: nil, current: late, recheck: true)?.id == critical.id)
+        late.ac = true
+        precondition(!critical.matches(late))
+        precondition(DeskRule.winner([night], previous: late, current: late, recheck: false) == nil)
         let content = Data("test".utf8)
         let hash = SHA256.hash(data: content).map { String(format: "%02x", $0) }.joined()
         let file = "TwinDial-0.10.0-macos-arm64.zip"

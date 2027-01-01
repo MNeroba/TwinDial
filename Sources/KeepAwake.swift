@@ -13,13 +13,16 @@ enum AwakeMode: String, Codable, CaseIterable {
 
 enum SessionLimit: Equatable {
     case none, power, process(Int32, String), downloads(URL)
+    case folders([URL])
+    case activity(network: Bool, threshold: Int, grace: Int)
 
     var title: String {
         switch self {
         case .none: return ""
         case .power: return L("On AC power")
         case .process(_, let name): return name
-        case .downloads: return L("Downloads")
+        case .downloads, .folders: return L("Downloads")
+        case .activity(let network, _, _): return network ? L("Network") : "CPU"
         }
     }
 
@@ -34,6 +37,8 @@ enum SessionLimit: Equatable {
         case .none: return true
         case .power: return Self.pluggedIn
         case .process(let pid, _): return pid > 0 && (kill(pid, 0) == 0 || errno == EPERM)
+        case .activity: return true
+        case .folders(let urls): return urls.contains { SessionLimit.downloads($0).valid() }
         case .downloads(let url):
             let files = try? FileManager.default.contentsOfDirectory(at: url, includingPropertiesForKeys: nil)
             return files?.contains { ["download", "crdownload", "part"].contains($0.pathExtension.lowercased()) } == true
@@ -82,6 +87,32 @@ final class KeepAwake: NSObject, ObservableObject {
     @Published private(set) var limit: SessionLimit = .none
     @Published private(set) var locked = false
     var allowLocked = false
+    var batteryFloor = 0
+    var completion: (String) -> Void = { _ in }
+    var downloadFolders: [URL] = []
+    var cpuThreshold = 20
+    var networkThreshold = 100
+    var idleSeconds = 60
+
+    private var lowBattery: Bool {
+        batteryFloor > 0 && !SessionLimit.pluggedIn && (ActivitySample.charge ?? 101) <= batteryFloor
+    }
+
+    func checkBattery() {
+        if active && lowBattery { finish(L("Battery limit reached")) }
+    }
+
+    private func finish(_ reason: String) {
+        guard active else { return }
+        stop()
+        if !active { completion(reason) }
+    }
+
+    func extend(_ minutes: Int) {
+        guard let endDate, let interval, minutes > 0 else { return }
+        start(interval, mode: mode, limit: limit, until: endDate.addingTimeInterval(Double(minutes) * 60))
+    }
+
     private var monitor: Task<Void, Never>?
     private let driver: PowerRequest?
     private var power: PowerRequest { driver ?? .live(mode) }
@@ -139,6 +170,11 @@ final class KeepAwake: NSObject, ObservableObject {
                limit condition: SessionLimit = .none, until: Date? = nil) {
         let next = requested ?? selectedMode
         guard !locked || (next == .system && allowLocked) else { return }
+        guard !lowBattery else {
+            checkBattery()
+            error = L("Battery limit reached")
+            return
+        }
         guard condition.valid() else {
             error = L("No matching process, download or AC power.")
             return
@@ -166,11 +202,26 @@ final class KeepAwake: NSObject, ObservableObject {
         monitor?.cancel()
         if condition != .none {
             monitor = Task { [weak self] in
+                var sample: ActivitySample?
+                var lastBusy = ProcessInfo.processInfo.systemUptime
                 while !Task.isCancelled {
                     do { try await Task.sleep(for: .seconds(3)) } catch { return }
-                    let valid = await Task.detached { condition.valid() }.value
-                    guard !Task.isCancelled else { return }
-                    if !valid { self?.stop(); return }
+                    if case .activity(let network, let threshold, let grace) = condition {
+                        let current = ActivitySample.read(network: network)
+                        if let current, let old = sample,
+                           current.rate(since: old, network: network) >= Double(threshold) {
+                            lastBusy = current.time
+                        }
+                        sample = current
+                        if ProcessInfo.processInfo.systemUptime - lastBusy >= Double(grace) {
+                            self?.finish(L("Activity ended"))
+                            return
+                        }
+                    } else {
+                        let valid = await Task.detached { condition.valid() }.value
+                        guard !Task.isCancelled else { return }
+                        if !valid { self?.finish(L("Session ended")); return }
+                    }
                 }
             }
         }
@@ -181,7 +232,7 @@ final class KeepAwake: NSObject, ObservableObject {
             do { try await Task.sleep(until: end, clock: .continuous) }
             catch { return }
             guard !Task.isCancelled, self?.deadline == end else { return }
-            self?.stop()
+            self?.finish(L("Timer finished"))
         }
     }
 
@@ -254,6 +305,12 @@ struct AwakeRow: View {
                 .accessibilityValue(L(mode.rawValue))
                 .accessibilityHint(L(mode.alternate.rawValue))
                 Menu {
+                    if awake.timed {
+                        ForEach([15, 30, 60], id: \.self) { minutes in
+                            Button("+\(minutes) " + L("min")) { awake.extend(minutes) }
+                        }
+                        Divider()
+                    }
                     ForEach(AwakeInterval.allCases, id: \.rawValue) { duration in
                         Button(duration.title) { awake.start(duration) }
                     }
@@ -269,7 +326,13 @@ struct AwakeRow: View {
                     Button(L("Until process exits…")) { pid = ""; showPID = true }
                     Button(L("On AC power")) { awake.start(limit: .power) }
                     Button(L("While downloading")) {
-                        awake.start(limit: .downloads(URL.downloadsDirectory))
+                        awake.start(limit: .folders([URL.downloadsDirectory] + awake.downloadFolders))
+                    }
+                    Button(L("Network") + " ≥ \(awake.networkThreshold) KiB/s") {
+                        awake.start(limit: .activity(network: true, threshold: awake.networkThreshold, grace: awake.idleSeconds))
+                    }
+                    Button("CPU ≥ \(awake.cpuThreshold)%") {
+                        awake.start(limit: .activity(network: false, threshold: awake.cpuThreshold, grace: awake.idleSeconds))
                     }
                     if awake.active { Divider(); Button(L("Stop"), action: awake.stop) }
                 } label: {

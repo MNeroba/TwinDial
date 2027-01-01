@@ -272,6 +272,7 @@ struct ProfileEditor: View {
 extension DeskRule {
     var summary: String {
         switch trigger {
+        case .window, .low: return value
         case .time: return String(format: "%02d:%02d", minute/60, minute%60)
         case .ac, .battery: return ""
         case .process, .exit: return value
@@ -308,7 +309,7 @@ struct RuleEditor: View {
                     ForEach(desk.data.profiles) { Text($0.name).tag($0.id) }
                 }
                 Picker(L("When"), selection: $rule.trigger) {
-                    ForEach(DeskRule.Trigger.allCases, id: \.self) { Text(L($0.rawValue)).tag($0) }
+                    ForEach(DeskRule.Trigger.allCases.filter { $0 != .window && $0 != .low }, id: \.self) { Text(L($0.rawValue)).tag($0) }
                 }.onChange(of: rule.trigger) { rule.value = ""; rule.label = "" }
                 switch rule.trigger {
                 case .time:
