@@ -30,6 +30,9 @@ final class Proximity: NSObject, ObservableObject, @preconcurrency CBCentralMana
     @Published private(set) var measuring = false
     private var run: CalibrationRun?
     private var collecting = false
+    private var lastScanRefresh = -Double.infinity
+    private var activity: NSObjectProtocol?
+    @Published private(set) var signalAge: Int?
     var saveCalibration: (String, SignalCalibration) -> Void = { _,_ in }
     private var shuttingDown = false
     private var now: Double { ProcessInfo.processInfo.systemUptime }
@@ -89,6 +92,9 @@ final class Proximity: NSObject, ObservableObject, @preconcurrency CBCentralMana
         if key == config.address {
             selectedRSSI = RSSI.intValue
             lastSeen = now
+            // The one-second UI poll can skip advertisements. Feed the original
+            // observation to the run once, even when its dBm value is unchanged.
+            run?.observe(RSSI.intValue, at: lastSeen)
         }
         guard searching, let name = advertisementData[CBAdvertisementDataLocalNameKey] as? String ?? peripheral.name,
               !name.isEmpty else { return }
@@ -113,6 +119,7 @@ final class Proximity: NSObject, ObservableObject, @preconcurrency CBCentralMana
             samples = 0
             lastSeen = -.infinity
             selectedRSSI = nil
+            signalAge = nil
             lastCounted = -.infinity
         }
         config = next
@@ -142,7 +149,9 @@ final class Proximity: NSObject, ObservableObject, @preconcurrency CBCentralMana
         var signal: Int?
         var disconnected = false
         if selectedBLE {
-            if now - lastSeen <= 6 { signal = selectedRSSI }
+            let age = now - lastSeen
+            if age <= config.signalLifetime { signal = selectedRSSI }
+            if preview { signalAge = age.isFinite ? Int(age) : nil }
         } else if let device = IOBluetoothDevice(addressString: config.address),
                   IOBluetoothHostController.default()?.powerState == kBluetoothHCIPowerStateON {
             disconnected = !device.isConnected()
@@ -156,7 +165,7 @@ final class Proximity: NSObject, ObservableObject, @preconcurrency CBCentralMana
             lastCounted = lastSeen
         }
         if let run {
-            measure(run, signal: fresh ? reading : nil, timestamp: selectedBLE ? lastSeen : now)
+            measure(run, signal: selectedBLE ? nil : reading)
             return
         }
         let events: [CGEventType] = [.mouseMoved, .leftMouseDown, .rightMouseDown, .keyDown, .flagsChanged,
@@ -188,34 +197,52 @@ final class Proximity: NSObject, ObservableObject, @preconcurrency CBCentralMana
         reset()
         if !away { deskSample = nil }
         result = ""
-        progress = L(away ? "Walk away" : "Measuring at desk") + " · 10 s"
+        let start = now
+        progress = away ? L("Walk away") + " · 10 s" : L("Measuring at desk") + " · 0 s"
         collecting = !away
+        activity = ProcessInfo.processInfo.beginActivity(options: .userInitiated, reason: "Bluetooth calibration")
         measuring = true
-        run = CalibrationRun(away: away, started: now)
+        run = CalibrationRun(away: away, started: start)
+        lastScanRefresh = start
+        status = ""
     }
 
-    private func measure(_ current: CalibrationRun, signal: Int?, timestamp: Double) {
+    private func measure(_ current: CalibrationRun, signal: Int?) {
         var next = current
         let time = now
         if time < next.begin {
             progress = L("Walk away") + " · \(Int(ceil(next.begin - time))) s"
             return
         }
-        if !collecting && time < next.finish {
+        if !collecting && time < next.deadline {
             collecting = true
             NSSound.beep()
         }
-        next.observe(signal, at: timestamp)
+        next.observe(signal, at: time)
         run = next
-        if time < next.finish {
-            progress = L(next.away ? "Measuring away" : "Measuring at desk") +
-                " · \(Int(ceil(next.finish - time))) s · " + L("Samples") + " \(next.window.count)"
+        let count = next.window.count
+        let elapsed = min(60, Int(time - next.begin))
+        let summary = L("Samples") + " \(count) · \(elapsed) s"
+        if !next.finished(at: time) {
+            // Recover from a scan that has stopped delivering duplicates.
+            // Never count a previously cached advertisement on restart.
+            if selectedBLE && time - max(lastSeen, lastScanRefresh) >= 8 {
+                lastScanRefresh = time
+                if central?.isScanning == true { central?.stopScan() }
+                scan()
+            }
+            let title = L(next.away ? "Measuring away" : "Measuring at desk")
+            progress = title + " · \(elapsed) s\n" + L("Samples") + " \(count)"
+            if elapsed >= 10 { progress += " · " + L("Waiting for signal") }
             return
         }
         cancelMeasurement()
         NSSound.beep()
-        guard next.window.usable, time - next.finish < 3 else {
-            result = L("Too few fresh readings. Retry with a connected device.")
+        guard next.window.usable else {
+            let hint = selectedBLE
+                ? L("Too few LE readings. Scan again and check the device ID. For AirPods, choose the entry without LE.")
+                : L("Too few readings. Check that the device is connected to this Mac and try playing audio.")
+            result = summary + "\n" + hint
             return
         }
         if !next.away {
@@ -232,6 +259,10 @@ final class Proximity: NSObject, ObservableObject, @preconcurrency CBCentralMana
     }
 
     func cancelMeasurement() {
+        if let activity {
+            ProcessInfo.processInfo.endActivity(activity)
+            self.activity = nil
+        }
         run = nil
         measuring = false
         progress = ""
@@ -263,10 +294,21 @@ struct DistanceSettings: View {
     @ObservedObject var desk: Workspace
     @ObservedObject var sensor: Proximity
     @Binding var config: ProximityOptions
+
+    private var signalText: String {
+        var parts = [String]()
+        if !sensor.measuring && !sensor.status.isEmpty { parts.append(sensor.status) }
+        if let reading = sensor.reading { parts.append("\(reading) dBm") }
+        if config.address.hasPrefix("ble:"), let age = sensor.signalAge {
+            parts.append(L("Last LE signal") + " \(age) s")
+        }
+        return parts.isEmpty ? L("Waiting for signal") : parts.joined(separator: " · ")
+    }
+
     var body: some View {
         Section(L("Dim when away")) {
             Toggle(L("Dim when away"), isOn: $config.enabled)
-                .disabled(sensor.measuring || !config.enabled && (config.address.isEmpty || (sensor.samples < 3 && !config.disconnect)))
+                .disabled(sensor.measuring || !config.enabled && (config.address.isEmpty || (sensor.samples < 3 && config.calibration == nil && !config.disconnect)))
             Menu {
                 ForEach(sensor.choices) { device in
                     Button(device.title + (device.signal.map { " · \($0) dBm" } ?? "")) {
@@ -279,8 +321,9 @@ struct DistanceSettings: View {
             }.disabled(sensor.searching || sensor.measuring)
             Text(L("Choose a named device. Apple Watch requires a visible, stable Bluetooth signal. No signal never means away."))
                 .font(.caption).foregroundStyle(.secondary)
-            if !sensor.status.isEmpty {
-                Label(sensor.status + (sensor.reading.map { " · \($0) dBm" } ?? ""), systemImage: "antenna.radiowaves.left.and.right")
+            if !sensor.status.isEmpty || sensor.measuring {
+                Label(signalText, systemImage: "antenna.radiowaves.left.and.right")
+                    .monospacedDigit()
             }
             if !config.address.isEmpty {
                 CalibrationControls(sensor: sensor, config: $config)
@@ -311,19 +354,18 @@ private struct CalibrationControls: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 7) {
             Label(L("Automatic calibration"), systemImage: "sensor.tag.radiowaves.forward").font(.headline)
-            Text(L("Stay at your desk for 10 s. Then start step 2 here. Take the device with you within 10 s and stay there for 10 s between the two tones."))
+            Text(L("Each step takes 10–60 s and needs 4 readings over at least 5 s. Start step 2 at your desk. Walk for up to 10 s and stay there between the two tones."))
                 .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             if sensor.measuring {
                 HStack {
                     ProgressView().controlSize(.small)
-                    Text(sensor.progress).monospacedDigit()
+                    Text(sensor.progress).monospacedDigit().fixedSize(horizontal: false, vertical: true)
                     Spacer()
                     Button(L("Cancel")) { sensor.cancelMeasurement() }
                 }
             } else {
                 HStack {
                     Button("1. " + L("At desk")) { sensor.calibrate(away: false) }
-                        .disabled(sensor.reading == nil)
                     Button("2. " + L("Away")) { sensor.calibrate(away: true) }
                         .disabled(sensor.deskSample == nil)
                 }

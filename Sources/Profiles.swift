@@ -267,6 +267,9 @@ struct ProximityOptions: Codable, Equatable {
     var disconnect = false
     var calibrations: [String: SignalCalibration]?
     var calibration: SignalCalibration? { calibrations?[address] }
+    var signalLifetime: Double {
+        address.hasPrefix("ble:") ? Double(calibration?.signalLifetime ?? 6) : 6
+    }
     var returnThreshold: Int {
         if let c = calibration, c.threshold == threshold { return c.returnThreshold }
         return threshold + 8
@@ -314,6 +317,9 @@ struct DistanceGate {
             since = nil
             return
         }
+        // A slow beacon can stay visible longer than the dim delay. Require
+        // a real weak observation to start and to confirm the transition.
+        if config.signalLifetime > 6 && !fresh { return }
         if since == nil { since = now }
         if idle >= Double(config.delay), now - (since ?? now) >= Double(config.delay) { dimmed = true }
     }

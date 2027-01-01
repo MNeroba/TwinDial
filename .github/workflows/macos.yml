@@ -86,6 +86,9 @@ jobs:
           if [[ "$PUBLISHED" == success ]]; then
             expected=$(plutil -extract CFBundleShortVersionString raw Info.plist)
           fi
+          if [[ -n "$expected" && "$expected" != "0.6.2" ]]; then
+            bash Tests/LiveUpdate.sh "$expected" 0.6.2
+          fi
           if [[ -n "$expected" && "$expected" != "0.6.1" ]]; then
             bash Tests/LiveUpdate.sh "$expected" 0.6.1
           fi

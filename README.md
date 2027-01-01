@@ -12,8 +12,8 @@
 </p>
 
 <p align="center">
-  <strong><a href="https://github.com/MNeroba/TwinDial/releases/download/v0.6.2/TwinDial-0.6.2-macos-arm64.dmg">Download TwinDial 0.6.2 · DMG</a></strong> ·
-  <a href="https://github.com/MNeroba/TwinDial/releases/tag/v0.6.2">Release notes &amp; checksum</a> ·
+  <strong><a href="https://github.com/MNeroba/TwinDial/releases/download/v0.6.3/TwinDial-0.6.3-macos-arm64.dmg">Download TwinDial 0.6.3 · DMG</a></strong> ·
+  <a href="https://github.com/MNeroba/TwinDial/releases/tag/v0.6.3">Release notes &amp; checksum</a> ·
   <a href="#profiles">Profiles</a> ·
   <a href="#automation">Automation</a> ·
   <a href="#dim-when-away">Calibration</a> ·
@@ -24,19 +24,19 @@
 
 **TwinDial** controls external monitor brightness, sound, microphone input and sleep from the macOS menu bar. Save your setup as a profile, then switch with a click, a keyboard shortcut or an automation rule.
 
-### New in 0.6.2
+### New in 0.6.3
 
-- **[Two-point Bluetooth calibration](#dim-when-away).** Measure your signal at the desk and at the doorway. TwinDial gives you ten seconds to walk away before recording the second sample. Each device has its own dim and return thresholds.
-- **[Hardware dimming first](#how-dimming-works).** TwinDial reads each display, reduces brightness using native macOS controls or DDC/CI, then checks the result. At minimum brightness or when hardware control fails, a click-through shade covers the entire screen, including the menu bar.
-- **Extra Dim** now covers the menu bar as well.
+- **[Adaptive Bluetooth calibration](#dim-when-away).** Both steps wait up to 60 seconds when readings arrive slowly. With a steady signal, each step still takes 10 seconds.
+- The counter shows accepted readings. LE devices also show the age of the last signal. TwinDial listens for new advertisements directly, including those between display refreshes.
+- A saved calibration for a slow LE device allows longer gaps during monitoring. A cached weak signal alone cannot start dimming.
 
-Existing profiles, manual thresholds and update settings carry over from 0.6.1. Dimming is off by default for new installations and when selecting a different device.
+Existing profiles, thresholds, calibrations and update settings carry over from 0.6.2. Dimming is off by default for new installations and when selecting a different device.
 
 ## Install
 
 Requires **macOS 14 or later** on **Apple silicon**. Quit other apps that intercept display keys before launching TwinDial.
 
-1. [Download the Apple silicon DMG](https://github.com/MNeroba/TwinDial/releases/download/v0.6.2/TwinDial-0.6.2-macos-arm64.dmg) and quit any running copy of TwinDial.
+1. [Download the Apple silicon DMG](https://github.com/MNeroba/TwinDial/releases/download/v0.6.3/TwinDial-0.6.3-macos-arm64.dmg) and quit any running copy of TwinDial.
 2. Open the disk image and drag **TwinDial** onto **Applications**. Replace any previous copy, eject the disk image and launch TwinDial from Applications.
 3. For media keys, allow TwinDial in **System Settings → Privacy & Security → Accessibility**. After an update, you may need to remove the old entry and add the app again. Sliders work without this permission.
 
@@ -46,17 +46,17 @@ Requires **macOS 14 or later** on **Apple silicon**. Quit other apps that interc
 <details>
 <summary>Verify the downloaded DMG</summary>
 
-Download the [SHA-256 file](https://github.com/MNeroba/TwinDial/releases/download/v0.6.2/TwinDial-0.6.2-macos-arm64.dmg.sha256) into the same folder as the disk image. In that folder, run
+Download the [SHA-256 file](https://github.com/MNeroba/TwinDial/releases/download/v0.6.3/TwinDial-0.6.3-macos-arm64.dmg.sha256) into the same folder as the disk image. In that folder, run
 
 ```sh
-shasum -a 256 -c TwinDial-0.6.2-macos-arm64.dmg.sha256
+shasum -a 256 -c TwinDial-0.6.3-macos-arm64.dmg.sha256
 ```
 
 The result should end in `OK`.
 
 </details>
 
-**Privacy.** Settings and automation data stay on the Mac. TwinDial listens to media events and registers chosen shortcuts without collecting typed text. Input selection and mute use Core Audio properties. The opt-in microphone meter computes signal levels locally while visible and discards audio buffers. CPU and network sessions use aggregate system counters. Download sessions inspect file names, sizes and modification times in the selected folders. Bluetooth charge detection uses the local system report. Process rules inspect executable names while active or during a rule preview. Proximity discovery uses local Bluetooth APIs. Calibration stores per-device identifiers, median readings and thresholds locally. Individual signal samples stay in memory. **Forget device** removes the selected calibration. Exported settings include saved calibration data. Update checks and downloads connect to GitHub. No profiles, device lists or process names are included in these requests.
+**Privacy.** Settings and automation data stay on the Mac. TwinDial listens to media events and registers chosen shortcuts without collecting typed text. Input selection and mute use Core Audio properties. The opt-in microphone meter computes signal levels locally while visible and discards audio buffers. CPU and network sessions use aggregate system counters. Download sessions inspect file names, sizes and modification times in the selected folders. Bluetooth charge detection uses the local system report. Process rules inspect executable names while active or during a rule preview. Proximity discovery uses local Bluetooth APIs. Calibration stores per-device identifiers, median readings, thresholds and an optional signal lifetime locally. Individual signal samples stay in memory. **Forget device** removes the selected calibration. Exported settings include saved calibration data. Update checks and downloads connect to GitHub. No profiles, device lists or process names are included in these requests.
 
 **Uninstall.** Disable **Open at login** if enabled, quit TwinDial and remove the app.
 
@@ -182,23 +182,25 @@ Open **Settings → Automation → Add rule**, choose a saved profile, then choo
 Use **Settings → Automation → Dim when away** to dim your displays when you leave with a Bluetooth device. The Mac must also be idle. This feature estimates proximity from signal strength (RSSI) and does not lock your Mac.
 
 1. Click **Find AirPods, Apple Watch or other devices** and allow Bluetooth access. The search lasts 18 seconds. Select connected AirPods or a named Apple Watch **LE** entry. If names repeat, check the identifier suffix and the live signal.
-2. Wear the device as usual. Click **1. At desk** and stay at the Mac for 10 seconds.
-3. **While still at the Mac**, click **2. Away**. Walk to the spot where you want dimming to start, taking the selected device with you. The first 10 seconds are for walking and are excluded from the measurement. Stay there for the next 10 seconds between the two system sounds. You can then return to the Mac.
+2. Wear the device as usual. Click **1. At desk** and stay at the Mac until the measurement finishes (10–60 seconds). You can start even if the device has gone quiet.
+3. **While still at the Mac**, click **2. Away**. Walk to the spot where you want dimming to start, taking the selected device with you. The first 10 seconds are for walking and are excluded from the measurement. Stay there between the two system sounds (10–60 seconds). You can then return to the Mac.
 4. Check the displayed thresholds and turn on **Dim when away**. Keep the settings window open on the Automation tab during both measurements. Repeat for each device you use. Switching devices recalls its calibration and requires enabling dimming again.
 
 | Phase after pressing **2. Away** | Action |
 |---|---|
 | 0–10 s | Walk to the target location. |
-| 10–20 s | Stay there. TwinDial samples the signal and saves a successful calibration. |
-| After 20 s | Review the result at your desk. |
+| First tone at 10 s | Stay there while TwinDial measures the signal. |
+| Second tone at 20–70 s | Return to your desk and review the result. |
 
-**Signal quality.** Each measurement needs at least four fresh readings spanning five seconds. Repeated BLE packets from the same observation are excluded. The gap between the weaker quartile at the desk and the stronger quartile away must be at least 8 dB. If the readings overlap, move farther away and repeat step 2. A failed or cancelled calibration leaves the previous thresholds intact.
+**Signal quality.** Each measurement needs at least four fresh readings spanning five seconds. Readings less than 0.7 seconds apart are filtered out. A displayed LE signal can be several seconds old. Reading it from the cache never advances the counter. The gap between the weaker quartile at the desk and the stronger quartile away must be at least 8 dB. If the readings overlap, move farther away and repeat step 2. A failed or cancelled calibration leaves the previous thresholds intact.
+
+**If the count stalls**, let the step finish. TwinDial automatically extends the measurement and refreshes the LE scan after eight seconds of silence. For AirPods, connect them to this Mac, choose the entry without **LE** and play audio. For Apple Watch, scan again and check the identifier suffix. If fewer than four readings arrive in a minute, try a different device. Changing the dim threshold does not increase the sample count.
 
 For example, steady readings of −52 dBm at the desk and −76 dBm at the door give a dim threshold of −68 dBm and a return threshold of −60 dBm. **Use calibrated threshold** restores the saved value after a manual adjustment. Without calibration the defaults are −75 dBm to dim and −67 dBm to return. The default delay is 20 seconds and the reduction is 75%.
 
 #### How dimming works
 
-TwinDial first needs a nearby reading. A consistently weak signal and Mac inactivity must both last for the configured delay. A stronger signal, mouse or keyboard activity, pausing automation or quitting normally restores the displays.
+TwinDial first needs a nearby reading. For LE devices the signal expires after six seconds by default. Calibration can extend this to 22 seconds based on observed gaps. With an extended lifetime, TwinDial needs a new weak reading after the delay to start dimming. A consistently weak signal and Mac inactivity must both last for the configured delay. A stronger signal, mouse or keyboard activity, pausing automation or quitting normally restores the displays.
 
 | Display | First choice | Fallback |
 |---|---|---|
@@ -324,7 +326,7 @@ After the build, run `bash Tools/package.sh` on macOS with Python 3 installed. P
 
 ### Verify the public update channel
 
-Run `bash Tests/LiveUpdate.sh` on macOS to test the upgrade from the published 0.5.0 build. The test checks the pinned baseline ZIP, uses the scheduled updater to find the latest stable release, verifies its download and tests installation on quit with the original 0.5.0 helper. It checks both the installed version and the signed backup in a temporary directory. Pass a version such as `0.6.2` to require that exact release. The second argument selects 0.5.0, 0.5.1, 0.6.0 or 0.6.1. Release CI checks all four. For 0.6.0 and 0.6.1 the test verifies the updater source against the pinned baseline before compiling it. Earlier baselines exercise the current lookup with their original bundle version and installer. The test never opens either app or replaces your installed copy.
+Run `bash Tests/LiveUpdate.sh` on macOS to test the upgrade from the published 0.5.0 build. The test checks the pinned baseline ZIP, uses the scheduled updater to find the latest stable release, verifies its download and tests installation on quit with the original 0.5.0 helper. It checks both the installed version and the signed backup in a temporary directory. Pass a version such as `0.6.3` to require that exact release. The second argument selects 0.5.0, 0.5.1, 0.6.0, 0.6.1 or 0.6.2. Release CI checks all five. For 0.6.0 through 0.6.2 the test verifies the updater source against the pinned baseline before compiling it. Earlier baselines exercise the current lookup with their original bundle version and installer. The test never opens either app or replaces your installed copy.
 
 ## License
 
