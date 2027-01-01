@@ -165,7 +165,7 @@ final class Controls: NSObject, ObservableObject {
 }
 
 @MainActor
-final class MenuBarController: NSObject, NSApplicationDelegate {
+final class MenuBarController: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private let controls = Controls()
     private let awake = KeepAwake()
     private lazy var desk = Workspace(controls, awake)
@@ -188,7 +188,80 @@ final class MenuBarController: NSObject, NSApplicationDelegate {
         preferences?.makeKeyAndOrderFront(nil)
     }
     private var item: NSStatusItem?
-    private var observation: AnyCancellable?
+    private var observers = Set<AnyCancellable>()
+    private var countdown: Task<Void, Never>?
+
+    private func updateClock() {
+        countdown?.cancel()
+        guard let button = item?.button else { return }
+        button.title = ""
+        guard desk.data.preferences.countdown, awake.active, awake.timed else { return }
+        countdown = Task { [weak self, weak button] in
+            while !Task.isCancelled {
+                guard let self, self.awake.timed, let button else { return }
+                button.title = " " + self.awake.remaining
+                do { try await Task.sleep(for: .seconds(1), tolerance: .milliseconds(50)) } catch { return }
+            }
+        }
+    }
+
+    private func stylePanel(pinned: Bool) {
+        panel.behavior = pinned ? .applicationDefined : .transient
+        if let window = panel.contentViewController?.view.window {
+            window.level = pinned ? .floating : .popUpMenu
+            window.alphaValue = CGFloat(desk.data.preferences.opacity) / 100
+        }
+    }
+
+    func popoverDidClose(_ notification: Notification) {
+        desk.meter.stop()
+    }
+
+    @objc private func menuAction(_ sender: NSMenuItem) {
+        switch sender.tag {
+        case 1: awake.toggle()
+        case 2: desk.toggleMic()
+        case 3: desk.data.preferences.compact.toggle()
+        case 4: showPreferences()
+        case 5: NSApp.terminate(nil)
+        case 6: desk.pause(desk.pausedUntil == nil ? 60 : 0)
+        default:
+            if let id = sender.representedObject as? UUID, let p = desk.data.profiles.first(where: { $0.id == id }) {
+                desk.apply(p)
+            }
+        }
+    }
+
+    private func context(_ button: NSStatusBarButton) {
+        let menu = NSMenu()
+        func add(_ title: String, _ symbol: String, _ tag: Int, checked: Bool = false, profile: UUID? = nil) {
+            let item = NSMenuItem(title: title, action: #selector(menuAction(_:)), keyEquivalent: "")
+            item.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
+            item.state = checked ? .on : .off
+            item.target = self
+            item.tag = tag
+            item.representedObject = profile
+            menu.addItem(item)
+        }
+        desk.refreshInputs()
+        add(L("Keep Awake"), "cup.and.saucer", 1, checked: awake.active)
+        if let muted = desk.micMuted { add(muted ? L("Unmute microphone") : L("Mute microphone"), "mic", 2) }
+        if !desk.data.profiles.isEmpty {
+            menu.addItem(.separator())
+            for p in desk.data.profiles {
+                add(p.name, p.symbol ?? "square.stack", 0, checked: desk.last == p.id, profile: p.id)
+            }
+        }
+        menu.addItem(.separator())
+        if desk.data.automation {
+            add(desk.pausedUntil == nil ? L("Pause") + " · " + L("Automation") + " 1 " + L("hr") :
+                L("Resume") + " · " + L("Automation"), "bolt", 6)
+        }
+        add(L("Compact mode"), "rectangle.compress.vertical", 3, checked: desk.data.preferences.compact)
+        add(L("Settings"), "gearshape", 4)
+        add(L("Quit"), "power", 5)
+        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: button.bounds.height), in: button)
+    }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         desk.panelVisible = { [weak self] in self?.panel.isShown == true }
@@ -199,23 +272,37 @@ final class MenuBarController: NSObject, NSApplicationDelegate {
         button.target = self
         button.action = #selector(clicked(_:))
         button.sendAction(on: [.leftMouseUp, .rightMouseUp])
-        panel.behavior = .transient
+        panel.delegate = self
+        desk.$pinned.sink { [weak self] value in
+            self?.stylePanel(pinned: value)
+        }.store(in: &observers)
+        desk.$data.map { $0.preferences.countdown }.removeDuplicates().sink { [weak self] _ in
+            Task { @MainActor in self?.updateClock() }
+        }.store(in: &observers)
         panel.contentViewController = NSHostingController(rootView: Popover(awake: awake, controls: controls, desk: desk, audio: controls.audio))
-        observation = awake.$interval.sink { [weak button] interval in
+        awake.$interval.sink { [weak self, weak button] interval in
+            Task { @MainActor in self?.updateClock() }
+            button?.imagePosition = .imageLeading
             let active = interval != nil
             button?.image = active
                 ? NSImage(systemSymbolName: "cup.and.saucer.fill", accessibilityDescription: "TwinDial, Keep Awake active")
                 : StatusIcon.standard
-            button?.toolTip = active ? L("Right-click to stop Keep Awake") : L("Right-click to keep awake indefinitely")
-        }
+            button?.toolTip = "TwinDial · " + L("Keep Awake") + " ⌥ + " + L("Click")
+        }.store(in: &observers)
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        desk.meter.stop()
+        desk.saveVolumes()
         desk.updates.onQuit(automatic: desk.data.automaticInstall && desk.data.automaticChecks)
     }
 
     @objc private func clicked(_ button: NSStatusBarButton) {
         if NSApp.currentEvent?.type == .rightMouseUp {
+            context(button)
+            return
+        }
+        if NSApp.currentEvent?.modifierFlags.contains(.option) == true {
             awake.toggle()
             if awake.error == nil || panel.isShown { return }
         }
@@ -226,6 +313,7 @@ final class MenuBarController: NSObject, NSApplicationDelegate {
             desk.opened()
             NSApp.activate()
             panel.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
+            stylePanel(pinned: desk.pinned)
             panel.contentViewController?.view.window?.makeKey()
         }
     }

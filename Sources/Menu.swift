@@ -1,5 +1,104 @@
 import SwiftUI
 
+private struct ScrollControl: NSViewRepresentable {
+    let move: (Float) -> Void
+
+    final class Wheel: NSView {
+        var move: ((Float) -> Void)?
+        private var remainder: CGFloat = 0
+        override func hitTest(_ point: NSPoint) -> NSView? {
+            guard NSApp.currentEvent?.type == .scrollWheel else { return nil }
+            return super.hitTest(point)
+        }
+        override func scrollWheel(with event: NSEvent) {
+            guard event.momentumPhase.isEmpty else { return }
+            if event.phase == .began { remainder = 0 }
+            let delta = abs(event.scrollingDeltaY) >= abs(event.scrollingDeltaX)
+                ? event.scrollingDeltaY : event.scrollingDeltaX
+            remainder += event.hasPreciseScrollingDeltas ? delta / 8 : delta
+            let steps = remainder.rounded(.towardZero)
+            remainder -= steps
+            if steps != 0 { move?(Float(max(-5, min(5, steps))) * (event.modifierFlags.contains(.option) ? 0.01 : 0.02)) }
+        }
+    }
+
+    func makeNSView(context: Context) -> Wheel { Wheel() }
+    func updateNSView(_ view: Wheel, context: Context) { view.move = move }
+}
+
+private struct EditablePercent: View {
+    @Binding var level: Float
+    let lower: Float
+    @State private var editing = false
+    @State private var text = ""
+    @FocusState private var focus: Bool
+
+    var body: some View {
+        Group {
+            if editing {
+                TextField("%", text: $text)
+                    .focused($focus).multilineTextAlignment(.trailing)
+                    .onAppear { focus = true }
+                    .onSubmit {
+                        if let value = Int(text.trimmingCharacters(in: .whitespaces)),
+                           Int((lower * 100).rounded())...100 ~= value {
+                            level = Float(value) / 100
+                            editing = false
+                        } else { NSSound.beep() }
+                    }
+                    .onExitCommand { editing = false }
+                    .onChange(of: focus) { if !focus { editing = false } }
+            } else {
+                Text(level.formatted(.percent.precision(.fractionLength(0))))
+                    .contentShape(Rectangle()).help(L("Double-click to edit"))
+                    .onTapGesture(count: 2) {
+                        text = String(Int((level * 100).rounded()))
+                        editing = true
+                    }
+            }
+        }
+        .font(.system(.callout, design: .rounded, weight: .medium))
+        .monospacedDigit().frame(width: 52, alignment: .trailing)
+    }
+}
+
+private struct FoldingButton: View {
+    @ObservedObject var desk: Workspace
+    let name: String
+    var body: some View {
+        let closed = desk.data.preferences.collapsed.contains(name)
+        Button {
+            if closed { desk.data.preferences.collapsed.remove(name) }
+            else { desk.data.preferences.collapsed.insert(name) }
+        } label: {
+            Image(systemName: closed ? "chevron.right" : "chevron.down")
+                .font(.system(size: 10, weight: .semibold)).foregroundStyle(.secondary)
+                .frame(width: 15, height: 20).contentShape(Rectangle())
+        }.buttonStyle(.plain).help(closed ? L("Expand") : L("Collapse"))
+    }
+}
+
+private struct MeterRow: View {
+    @ObservedObject var meter: MicMeter
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 8) {
+                Button(action: meter.toggle) {
+                    Image(systemName: meter.listening ? "stop.circle.fill" : "waveform.circle")
+                        .foregroundStyle(meter.listening ? Color.orange : Color.secondary)
+                    Text(meter.listening ? L("Stop meter") : L("Input meter")).font(.caption)
+                }.buttonStyle(.plain)
+                if meter.listening {
+                    ProgressView(value: meter.level).tint(meter.level > 0.92 ? .orange : .teal)
+                        .accessibilityLabel(L("Input meter"))
+                }
+            }
+            if !meter.error.isEmpty { Text(meter.error).font(.caption).foregroundStyle(.orange) }
+        }.onDisappear { meter.stop() }
+    }
+}
+
+
 private struct LevelRow: View {
     let title: String
     let icon: String
@@ -26,10 +125,8 @@ private struct LevelRow: View {
             Slider(value: $level, in: lower...1)
                 .tint(color).accessibilityLabel(title)
                 .accessibilityValue(level.formatted(.percent.precision(.fractionLength(0))))
-            Text(level.formatted(.percent.precision(.fractionLength(0))))
-                .font(.system(.callout, design: .rounded, weight: .medium))
-                .monospacedDigit().frame(width: 52, alignment: .trailing)
-                .accessibilityHidden(true)
+                .overlay(ScrollControl { level = min(1, max(lower, level + $0)) })
+            EditablePercent(level: $level, lower: lower)
         }
     }
 }
@@ -50,11 +147,13 @@ private struct BrightnessRow: View {
                 Image(systemName: "display").foregroundStyle(.secondary).frame(width: 22)
                 Text(panel.name).font(.callout.weight(.medium)).lineLimit(1).help(panel.name)
                 Spacer(minLength: 4)
-                Text((panel.hdr && panel.route != .hdr ? "HDR · " : "") + L(panel.route.rawValue))
-                    .font(.system(size: 10, weight: .semibold)).lineLimit(1).fixedSize()
-                    .foregroundStyle(badge)
-                    .padding(.horizontal, 8).padding(.vertical, 4)
-                    .background((panel.hdr ? Color.indigo : Color.secondary).opacity(0.12), in: Capsule())
+                if !desk.data.preferences.compact {
+                    Text((panel.hdr && panel.route != .hdr ? "HDR · " : "") + L(panel.route.rawValue))
+                        .font(.system(size: 10, weight: .semibold)).lineLimit(1).fixedSize()
+                        .foregroundStyle(badge)
+                        .padding(.horizontal, 8).padding(.vertical, 4)
+                        .background((panel.hdr ? Color.indigo : Color.secondary).opacity(0.12), in: Capsule())
+                }
                 Menu {
                     Toggle(L("Extra Dim"), isOn: desk.extensionBinding(panel)).disabled(panel.route == .dim)
                     Button(L("Reset to 50%")) { panel.setLight(0.5) }
@@ -212,45 +311,55 @@ private struct SoundCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 10) {
+                FoldingButton(desk: desk, name: "Sound")
                 Text(L("Sound")).font(.headline).fixedSize()
                 Spacer(minLength: 0)
                 AudioDeviceMenu(direction: .output, devices: audio.devices, current: audio.current,
                                 switching: audio.pending != nil, select: audio.select)
             }
-            Group {
-                if let pending = audio.pending {
-                    Label(L("Switching to ") + pending.name + "…", systemImage: "clock")
-                } else if let output = audio.current {
-                    if let index = output.displayIndex(in: panels.map(\.name)) {
-                        MonitorVolume(panel: panels[index], output: output, audio: audio)
-                            .id(output.id)
-                    } else if let level = audio.level {
-                        SystemVolume(audio: audio, output: output, level: level).id(output.id)
+            if !desk.data.preferences.collapsed.contains("Sound") {
+                Group {
+                    if let pending = audio.pending {
+                        Label(L("Switching to ") + pending.name + "…", systemImage: "clock")
+                    } else if let output = audio.current {
+                        if let index = output.displayIndex(in: panels.map(\.name)) {
+                            MonitorVolume(panel: panels[index], output: output, audio: audio)
+                                .id(output.id)
+                        } else if let level = audio.level {
+                            SystemVolume(audio: audio, output: output, level: level).id(output.id)
+                        } else {
+                            Label(L("Volume unavailable for this output"), systemImage: "speaker.slash")
+                        }
                     } else {
-                        Label(L("Volume unavailable for this output"), systemImage: "speaker.slash")
+                        Text(L("No active audio output"))
                     }
-                } else {
-                    Text(L("No active audio output"))
                 }
-            }
-            .frame(minHeight: 24)
-            if desk.data.showBattery && !desk.battery.isEmpty {
-                Label(desk.battery, systemImage: "battery.75percent").font(.caption).foregroundStyle(.secondary)
-            }
-            if desk.data.showMic {
-                MicrophoneRow(desk: desk)
+                .frame(minHeight: 24)
+                if !desk.data.preferences.compact && desk.data.showBattery && !desk.battery.isEmpty {
+                    Label(desk.battery, systemImage: "battery.75percent").font(.caption).foregroundStyle(.secondary)
+                }
+                if desk.data.showMic {
+                    MicrophoneRow(desk: desk)
+                    if !desk.data.preferences.compact && desk.input != nil {
+                        if let mic = desk.input, desk.gain != nil {
+                            LevelRow(title: L("Input gain"), icon: "mic", color: .teal,
+                                     level: Binding(get: { desk.gain ?? 0 }, set: { desk.setGain($0, for: mic) }))
+                        }
+                        MeterRow(meter: desk.meter)
+                    }
+                }
             }
             if let error = audio.error {
                 Text(error).font(.caption).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
             }
         }
-        .controlCard()
+        .controlCard(compact: desk.data.preferences.compact)
     }
 }
 
 private extension View {
-    func controlCard() -> some View {
-        padding(12)
+    func controlCard(compact: Bool) -> some View {
+        padding(compact ? 7 : 12)
             .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 15))
             .overlay(RoundedRectangle(cornerRadius: 15).strokeBorder(.primary.opacity(0.08)))
     }
@@ -295,8 +404,12 @@ private struct WorkspaceBar: View {
                     HStack(spacing: 6) {
                         ForEach(desk.data.profiles) { p in
                             Button { desk.apply(p) } label: {
-                                Text(p.name).lineLimit(1).padding(.horizontal, 10).padding(.vertical, 5)
-                                    .background((desk.last == p.id ? Color.accentColor : Color.secondary)
+                                HStack(spacing: 5) {
+                                    if let icon = p.symbol { Image(systemName: icon).foregroundStyle(p.color) }
+                                    Text(p.name).lineLimit(1)
+                                }
+                                .padding(.horizontal, 10).padding(.vertical, 5)
+                                    .background((desk.last == p.id ? p.color : (p.tint == nil ? Color.secondary : p.color))
                                         .opacity(desk.last == p.id ? 0.26 : 0.11), in: Capsule())
                             }.buttonStyle(.plain)
                         }
@@ -326,52 +439,33 @@ struct Popover: View {
     @ObservedObject var audio: AudioOutputs
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 11) {
+        let options = desk.data.preferences
+        VStack(alignment: .leading, spacing: options.compact ? 6 : 11) {
             HStack(spacing: 9) {
+                if !options.compact {
                 Image(nsImage: NSApplication.shared.applicationIconImage)
                     .resizable().frame(width: 27, height: 27).accessibilityHidden(true)
+                }
                 Text("TwinDial").font(.system(size: 16, weight: .bold, design: .rounded))
                 Spacer()
+                Button { desk.data.preferences.compact.toggle() } label: {
+                    Image(systemName: options.compact ? "arrow.up.left.and.arrow.down.right" : "arrow.down.right.and.arrow.up.left")
+                }.buttonStyle(.borderless).help(L("Compact mode"))
+                Button { desk.pinned.toggle() } label: {
+                    Image(systemName: desk.pinned ? "pin.fill" : "pin")
+                }.buttonStyle(.borderless).help(desk.pinned ? L("Unpin panel") : L("Pin panel"))
                 Button(action: controls.detect) { Image(systemName: "arrow.clockwise").frame(width: 22, height: 22) }
                     .buttonStyle(.borderless).accessibilityLabel(L("Refresh displays"))
                     .help(L("Refresh displays and retry DDC/CI"))
             }
             WorkspaceBar(desk: desk, updates: desk.updates)
-            if desk.data.showSound { SoundCard(audio: audio, panels: controls.panels, desk: desk) }
-            if desk.data.showDisplays {
-                VStack(alignment: .leading, spacing: 10) {
-                    HStack {
-                        Text(L("Brightness")).font(.headline)
-                        Spacer()
-                        if controls.panels.count > 1 {
-                            Button { desk.data.linked.toggle() } label: {
-                                Image(systemName: desk.data.linked ? "link.circle.fill" : "link")
-                                    .foregroundStyle(desk.data.linked ? Color.accentColor : Color.secondary)
-                            }.buttonStyle(.plain).help(L("Link brightness"))
-                        }
-                    }
-                    if controls.panels.isEmpty {
-                        Label(L("Connect an external display in extended mode."), systemImage: "display")
-                            .foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading)
-                    } else {
-                        let rows = VStack(spacing: 9) {
-                            ForEach(controls.panels) { panel in
-                                if panel.id != controls.panels.first?.id { Divider() }
-                                BrightnessRow(panel: panel)
-                            }
-                        }
-                        if controls.panels.count > 2 {
-                            ScrollView { rows }.frame(height: 202)
-                        } else { rows }
-                    }
+            ForEach(options.order, id: \.self) { name in
+                switch name {
+                case "Sound":
+                    if desk.data.showSound { SoundCard(audio: audio, panels: controls.panels, desk: desk) }
+                case "Brightness": displays
+                default: session
                 }
-                .controlCard()
-            }
-            if desk.data.showAwake {
-                AwakeRow(awake: awake)
-                    .padding(11)
-                    .background((awake.active ? Color.orange : Color.secondary).opacity(awake.active ? 0.13 : 0.07),
-                                in: RoundedRectangle(cornerRadius: 12))
             }
             if !controls.listening {
                 HStack {
@@ -400,9 +494,64 @@ struct Popover: View {
         .id(desk.language)
         .environmentObject(controls.hud)
         .environmentObject(desk)
-        .padding(15).frame(width: 390)
+        .padding(options.compact ? 9 : 15).frame(width: 390)
         .onChange(of: audio.current?.id) { controls.hud.dismiss() }
         .background(LinearGradient(colors: [.indigo.opacity(0.10), .clear, .teal.opacity(0.045)],
                                    startPoint: .topLeading, endPoint: .bottomTrailing))
+    }
+
+    @ViewBuilder private var displays: some View {
+        if desk.data.showDisplays {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack {
+                    FoldingButton(desk: desk, name: "Brightness")
+                    Text(L("Brightness")).font(.headline)
+                    Spacer()
+                    if controls.panels.count > 1 {
+                        Button { desk.data.linked.toggle() } label: {
+                            Image(systemName: desk.data.linked ? "link.circle.fill" : "link")
+                                .foregroundStyle(desk.data.linked ? Color.accentColor : Color.secondary)
+                        }.buttonStyle(.plain).help(L("Link brightness"))
+                    }
+                }
+                if !desk.data.preferences.collapsed.contains("Brightness") {
+                    if controls.panels.isEmpty {
+                        Label(L("Connect an external display in extended mode."), systemImage: "display")
+                            .foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading)
+                    } else {
+                        let rows = VStack(spacing: 9) {
+                            ForEach(controls.panels) { panel in
+                                if panel.id != controls.panels.first?.id { Divider() }
+                                BrightnessRow(panel: panel)
+                            }
+                        }
+                        if controls.panels.count > 2 {
+                            ScrollView { rows }.frame(height: 202)
+                        } else { rows }
+                    }
+                }
+            }
+            .controlCard(compact: desk.data.preferences.compact)
+        }
+    }
+
+    @ViewBuilder private var session: some View {
+        if desk.data.showAwake {
+            HStack(spacing: 6) {
+                FoldingButton(desk: desk, name: "Keep Awake")
+                if desk.data.preferences.collapsed.contains("Keep Awake") {
+                    Label(L("Keep Awake"), systemImage: "cup.and.saucer").font(.headline)
+                    Spacer()
+                    Toggle(L("Keep Awake"), isOn: Binding(get: { awake.active }, set: {
+                        if $0 != awake.active { awake.toggle() }
+                    })).labelsHidden().toggleStyle(.switch).controlSize(.small)
+                } else {
+                    AwakeRow(awake: awake)
+                }
+            }
+            .padding(desk.data.preferences.compact ? 7 : 11)
+            .background((awake.active ? Color.orange : Color.secondary).opacity(awake.active ? 0.13 : 0.07),
+                        in: RoundedRectangle(cornerRadius: 12))
+        }
     }
 }

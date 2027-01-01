@@ -223,5 +223,6 @@ enum Language {
         "Additional folders are checked only during a download session.": ("Дополнительные папки проверяются только в режиме загрузки.", "Papildu mapes pārbauda tikai lejupielādes sesijā."),
         "Stop meter": ("Выключить индикатор", "Apturēt mērītāju"),
         "Threshold": ("Порог", "Slieksnis"),
+        "Click": ("Щелчок", "Klikšķis"),
     ]
 }
