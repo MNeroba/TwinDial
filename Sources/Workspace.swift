@@ -51,18 +51,6 @@ private enum DeviceProbe {
 
 @MainActor
 final class Workspace: ObservableObject {
-    let proximity = Proximity()
-    var settingUpDistance = false {
-        didSet { updateDistance() }
-    }
-    var distanceConfig: ProximityOptions {
-        var next = data.preferences.dimming
-        if !data.automation || pausedUntil != nil || awake.locked || settingUpDistance { next.enabled = false }
-        return next
-    }
-    func updateDistance() {
-        proximity.configure(distanceConfig, preview: proximity.preview && !awake.locked && !settingUpDistance && distanceConfig.enabled)
-    }
     private var saveTask: Task<Void, Never>?
     func flush() {
         saveTask?.cancel()
@@ -84,7 +72,6 @@ final class Workspace: ObservableObject {
             if oldValue.automaticChecks != data.automaticChecks || oldValue.automaticInstall != data.automaticInstall {
                 if !data.automaticChecks || !data.automaticInstall { updates.discard() }
             }
-            updateDistance()
             #endif
             awake.allowLocked = data.allowLocked
             if !data.allowLocked && awake.locked { awake.stop() }
@@ -309,15 +296,12 @@ final class Workspace: ObservableObject {
     func pause(_ minutes: Int) {
         pausedUntil = minutes > 0 ? Date().addingTimeInterval(Double(minutes * 60)) : nil
         previous = nil
-        updateDistance()
         recheck = minutes == 0
         log(minutes == 0 ? L("Resumed") : L("Paused"))
     }
 
     func wakeUp() {
         previous = nil
-        proximity.reset()
-        updateDistance()
         recheck = data.preferences.wake
     }
 
@@ -368,21 +352,7 @@ final class Workspace: ObservableObject {
         }
         data = initial
         welcome = first
-        proximity.displays.controls = controls
-        proximity.displays.onApplied = { [weak self] name, hardware in
-            self?.proximity.recordEvent(name + " · " + L(hardware ? "Hardware dimmed" : "Software shade"))
-        }
-        proximity.displays.onFailure = { [weak self] name in
-            self?.proximity.recordEvent(name + " · " + L("Check display brightness"))
-            self?.message = name + " · " + L("Check display brightness")
-        }
-        proximity.saveCalibration = { [weak self] id, result in
-            guard let self, self.data.preferences.dimming.address == id else { return }
-            self.data.preferences.dimming.apply(result)
-            self.flush()
-        }
         if loaded.1 { message = L("Settings recovery used. Check profiles.") }
-        updateDistance()
         controls.onManual = { [weak self] panel, sound in
             if sound { self?.touchSound() } else { self?.touchLight(panel) }
         }
@@ -399,19 +369,6 @@ final class Workspace: ObservableObject {
         awake.completion = { [weak self] reason in
             if self?.data.preferences.notify == true { Notices.send(reason) }
         }
-        for name in [NSWorkspace.willSleepNotification, NSWorkspace.screensDidSleepNotification,
-                     NSWorkspace.sessionDidResignActiveNotification] {
-            NSWorkspace.shared.notificationCenter.publisher(for: name)
-                .sink { [weak self] _ in
-                    self?.proximity.endPreview(ProximityOptions())
-                }.store(in: &bindings)
-        }
-        for name in [NSWorkspace.screensDidWakeNotification, NSWorkspace.sessionDidBecomeActiveNotification] {
-            NSWorkspace.shared.notificationCenter.publisher(for: name)
-                .sink { [weak self] _ in self?.updateDistance() }.store(in: &bindings)
-        }
-        NotificationCenter.default.publisher(for: NSApplication.didChangeScreenParametersNotification)
-            .sink { [weak self] _ in self?.proximity.reset() }.store(in: &bindings)
         NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didWakeNotification)
             .sink { [weak self] _ in Task { @MainActor in self?.wakeUp() } }.store(in: &bindings)
         awake.$locked.dropFirst().sink { [weak self] locked in
@@ -420,9 +377,7 @@ final class Workspace: ObservableObject {
                 self?.previous = nil
                 self?.applying?.cancel()
                 self?.switchingInput?.cancel()
-                self?.proximity.endPreview(ProximityOptions())
             } else { self?.recheck = true }
-            Task { @MainActor in self?.updateDistance() }
         }.store(in: &bindings)
         installKeys()
         refreshInputs()

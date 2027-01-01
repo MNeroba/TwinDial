@@ -63,20 +63,11 @@ struct InterfaceTests {
         desk.data.preferences.protect = true
         desk.data.preferences.countdown = true
         desk.data.preferences.adaptiveActivity = true
-        desk.data.preferences.dimming.select("ble:watch", name: "Apple Watch")
-        for index in 0..<18 { desk.proximity.recordEvent("Signal " + String(index)) }
-        precondition(desk.proximity.history.count == 16 && desk.proximity.history[0].hasSuffix("Signal 17"))
         desk.input = AudioOutput(id: .init(object: 1234, uid: "test"), name: "Test input", transport: .usb)
         desk.inputs = [desk.input!]
         desk.gain = 0.3
         desk.micMuted = false
-        desk.data.preferences.dimming.enabled = true
-        desk.data.preferences.dimming.delay = 10
-        desk.data.preferences.dimming.opacity = 80
-        desk.data.preferences.dimming.apply(SignalCalibration(desk: -55, away: -82, threshold: -74, returnThreshold: -66))
-        desk.proximity.configure(desk.distanceConfig, preview: true)
-        desk.proximity.status = L("Nearby")
-        desk.proximity.reading = -51
+        precondition(Scenario.allCases == [.evening, .headphones, .desk, .video, .custom])
         precondition(SettingsPane.allCases.filter { $0.parent == nil }.count == 5)
         let headphones = Scenario.headphones.makeProfile(name: "Headphones", target: "test", levels: ["1":0.5], volume: nil)
         precondition(headphones.output == "test" && headphones.lights.isEmpty && !headphones.changesAwake && headphones.input.isEmpty)
@@ -86,7 +77,6 @@ struct InterfaceTests {
             desk.language = code
             desk.data.preferences.compact = false
             desk.data.preferences.collapsed = []
-            desk.proximity.status = L("Nearby")
             for section in 0...9 {
                 desk.section = section
                 let frame = size(Preferences(desk: desk, controls: controls, audio: controls.audio))
@@ -101,10 +91,6 @@ struct InterfaceTests {
             for item in [Scenario.desk, .video, .evening, .headphones] {
                 _ = size(QuickScenario(desk: desk, controls: controls, audio: controls.audio, kind: item, back: {}))
             }
-            let wizard = DeviceSetup(desk: desk, draft: desk.data.preferences.dimming)
-            if code == "ru" { capture(wizard, name: "wizard") }
-            _ = size(wizard)
-            desk.settingUpDistance = false
             _ = size(RuleEditor(desk: desk, audio: controls.audio, controls: controls, rule: rule))
             _ = size(ProfileEditor(desk: desk, audio: controls.audio, controls: controls, profile: profile))
             func measure() -> CGSize {

@@ -8,7 +8,6 @@ struct Preferences: View {
     @State private var deletingRule: UUID?
 
     @State private var choosing = false
-    @State private var showDevice = false
     private var pane: SettingsPane { SettingsPane(rawValue: desk.section) ?? .general }
 
     var body: some View {
@@ -199,7 +198,6 @@ struct Preferences: View {
             Label(L(desk.data.automation ? "Paused" : "Automation is off"), systemImage: "pause.circle")
                 .foregroundStyle(.orange)
         }
-        DistanceSettings(desk: desk, sensor: desk.proximity, config: $desk.data.preferences.dimming, showDevice: $showDevice)
         Section {
             ForEach($desk.data.rules) { $item in
                 HStack(alignment: .top, spacing: 10) {

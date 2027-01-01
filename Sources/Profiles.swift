@@ -252,11 +252,6 @@ struct DeskOptions: Codable, Equatable {
     var wheel: Bool?
     var interface: String?
     var perDevice: [String: DevicePolicy]?
-    var proximity: ProximityOptions?
-    var dimming: ProximityOptions {
-        get { proximity ?? ProximityOptions() }
-        set { proximity = newValue }
-    }
     func limit(for uid: String, headphones: Bool) -> Float {
         let policy = perDevice?[uid]
         if let cap = policy?.cap { return Float(cap) / 100 }
@@ -273,126 +268,6 @@ struct DevicePolicy: Codable, Equatable {
     var cap: Int?
     var input: String?
     var headphones: Bool?
-}
-struct ProximityOptions: Codable, Equatable {
-    var enabled = false
-    var address = ""
-    var name = ""
-    var threshold = -75
-    var delay = 20
-    var opacity = 75
-    var disconnect = false
-    var adaptiveSignal: Bool?
-    var calibrations: [String: SignalCalibration]?
-    var calibration: SignalCalibration? { calibrations?[address] }
-    var signalLifetime: Double {
-        address.hasPrefix("ble:") ? Double(calibration?.signalLifetime ?? 6) : 6
-    }
-    var returnThreshold: Int {
-        if let c = calibration, c.threshold == threshold { return c.returnThreshold }
-        return threshold + 8
-    }
-
-    mutating func select(_ id: String, name: String) {
-        guard id != address else { self.name = name; return }
-        enabled = false
-        disconnect = false
-        address = id
-        self.name = name
-        threshold = calibration?.threshold ?? -75
-    }
-    mutating func apply(_ value: SignalCalibration) {
-        guard !address.isEmpty, value.valid else { return }
-        var records = calibrations ?? [:]
-        records[address] = value
-        calibrations = records
-        threshold = value.threshold
-    }
-    mutating func forget() {
-        calibrations?[address] = nil
-        select("", name: "")
-    }
-}
-
-// A nearby reading arms the detector. Missing RSSI never counts as weak signal.
-struct DistanceGate {
-    var armed = false
-    var dimmed = false
-    var since: TimeInterval?
-    private var near = 0
-    private var lastPacket = -Double.infinity
-    private var lastWeak = -Double.infinity
-    private var firstNeutral: Double?
-    private var confirmed = false
-
-    private mutating func clearPending() {
-        since = nil
-        firstNeutral = nil
-        lastWeak = -.infinity
-        confirmed = false
-    }
-
-    mutating func sample(_ signal: Int?, disconnected: Bool, idle: Double, now: Double,
-                         config: ProximityOptions, fresh: Bool = true, adjustment: Int = 0) {
-        let le = config.address.hasPrefix("ble:")
-        let valid = signal.flatMap { (-126 ... -1).contains($0) ? $0 : nil }
-        let lostConnection = !le && disconnected && config.disconnect
-        let close = valid.map { $0 >= config.returnThreshold + adjustment } ?? false
-        let weak = valid.map { $0 <= config.threshold + adjustment } ?? false
-        let active = !idle.isFinite || idle < 1.5
-
-        // Hold the previous nearby observation across a short LE radio gap.
-        // Never start or confirm a departure from silence.
-        if le && now - lastPacket > 30 {
-            armed = false
-            near = 0
-            dimmed = false
-            clearPending()
-        }
-        if active {
-            dimmed = false
-            clearPending()
-        }
-        if valid == nil && !lostConnection {
-            near = 0
-            if le && armed && !dimmed {
-                if now - lastWeak > 30 { clearPending() }
-                return
-            }
-            dimmed = false
-            clearPending()
-            armed = !le && config.disconnect && !disconnected
-            return
-        }
-        if fresh && valid != nil { lastPacket = now }
-        if close && fresh { armed = true }
-        if fresh || lostConnection { near = close ? min(2, near + 1) : 0 }
-        if near >= 2 {
-            dimmed = false
-            clearPending()
-            return
-        }
-        guard armed, !active, !dimmed else { return }
-        if !weak && !lostConnection {
-            // A single bounce into the band between the two thresholds
-            // pauses confirmation without throwing away the entire delay.
-            if firstNeutral == nil { firstNeutral = now }
-            if now - (firstNeutral ?? now) >= 6 { clearPending() }
-            return
-        }
-        if fresh || lostConnection {
-            if le && now - lastWeak > 30 { clearPending() }
-            if let firstNeutral, now - firstNeutral >= 6 { clearPending() }
-            firstNeutral = nil
-            lastWeak = now
-            if since == nil { since = now }
-            else { confirmed = true }
-        }
-        guard let since, confirmed || lostConnection, idle >= Double(config.delay),
-              now - since >= Double(config.delay) else { return }
-        if le && !fresh && (config.signalLifetime > 6 || now - lastWeak > 6) { return }
-        dimmed = true
-    }
 }
 
 // Keep v1 intact for downgrades. Never replace unreadable data with empty settings.
@@ -417,21 +292,40 @@ enum DeskStore {
               Set(o.priority).count == o.priority.count, (5...100).contains(o.cap),
               (60...100).contains(o.opacity), (65...140).contains(o.hudScale), (5...50).contains(o.hudDelay),
               (15...600).contains(o.grace), (5...95).contains(o.cpu), (1...5000).contains(o.network),
-              (10...120).contains(o.dimming.delay), (-95 ... -45).contains(o.dimming.threshold),
-              (10...90).contains(o.dimming.opacity),
-              (o.dimming.calibrations ?? [:]).values.allSatisfy(\.valid),
               (o.perDevice ?? [:]).values.allSatisfy({ (0...100).contains($0.cap ?? 0) })
         else { throw CocoaError(.fileReadCorruptFile) }
         return data
     }
 
+    // Remove only the retired sensor configuration. Preserve unknown options,
+    // the v1 archive and any unreadable bytes used for recovery.
+    private static func withoutProximity(_ raw: Data) -> Data {
+        guard raw.count <= 4_194_304, raw.range(of: Data("\"proximity\"".utf8)) != nil,
+              var root = try? JSONSerialization.jsonObject(with: raw) as? [String: Any],
+              var options = root["options"] as? [String: Any],
+              options.removeValue(forKey: "proximity") != nil,
+              (try? decode(raw)) != nil else { return raw }
+        root["options"] = options
+        guard let clean = try? JSONSerialization.data(withJSONObject: root),
+              (try? decode(clean)) != nil else { return raw }
+        return clean
+    }
+
     static func load(_ defaults: UserDefaults) -> (DeskData, Bool) {
+        for name in [key, backup] {
+            guard let raw = defaults.data(forKey: name) else { continue }
+            let clean = withoutProximity(raw)
+            if raw != clean { defaults.set(clean, forKey: name) }
+        }
         var recovered = false
         for name in [key, backup, legacy] {
             guard let raw = defaults.data(forKey: name) else { continue }
             if let data = try? decode(raw) {
-                if name != key { defaults.set(raw, forKey: key) }
-                if name == legacy { defaults.set(raw, forKey: backup) }
+                if name != key {
+                    let clean = withoutProximity(raw)
+                    defaults.set(clean, forKey: key)
+                    if name == legacy { defaults.set(clean, forKey: backup) }
+                }
                 return (data, recovered)
             }
             defaults.set(raw, forKey: name + ".unreadable")

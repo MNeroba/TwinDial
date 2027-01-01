@@ -73,34 +73,6 @@ final class Panel: ObservableObject, Identifiable {
     private var savedVolume: Float?
     private var lastService: UInt64?
     private var overlay: NSWindow?
-    private var awayID: UUID?
-    private var needsRefresh = false
-
-    func reserveBrightness(alternate: Bool = false) -> AwayBrightness? {
-        guard active, awayID == nil, lightSettled, probe == nil, brightness >= 0 else { return nil }
-        let token = UUID()
-        let valid = { [weak self] in self?.awayID == token && self?.active == true }
-        let release = { [weak self] in
-            guard let self, self.awayID == token else { return }
-            self.awayID = nil
-            if self.needsRefresh {
-                self.needsRefresh = false
-                self.refresh(rebind: true)
-            }
-        }
-        let useBus = alternate ? route == .hdr : route == .ddc
-        if useBus, let bus, bus.isBound {
-            awayID = token
-            return .ddc(bus, valid: valid, release: release)
-        }
-        let useNative = alternate ? route == .ddc : route == .hdr || route == .dim
-        if useNative && native.canChangeBrightness(for: id) {
-            awayID = token
-            return .native(id, provider: native, valid: valid, release: release)
-        }
-        return nil
-    }
-
     private var probe: Task<Void, Never>?
     private var generation = 0
     private var active = true
@@ -174,7 +146,6 @@ final class Panel: ObservableObject, Identifiable {
     func refresh(rebind: Bool = false, automatic: Bool = false) {
         guard active else { return }
         if let overlay, let screen { overlay.setFrame(screen.frame, display: false) }
-        if awayID != nil { needsRefresh = true; return }
         let rebind = rebind || bus?.isBound == false
         let nowHDR = native.isHDREnabled(for: id)
         let changed = hdr != nowHDR
@@ -291,13 +262,7 @@ final class Panel: ObservableObject, Identifiable {
 
     private func enqueue(_ change: Change, for level: Level, feedback: ((Float?) -> Void)? = nil) {
         guard active, !deferredRebind else { return }
-        var change = change
         if level === light {
-            if awayID != nil {
-                if case .step(let delta) = change { change = .absolute(brightness + delta) }
-                awayID = nil
-                needsRefresh = false
-            }
             if native.isHDREnabled(for: id) != hdr { refresh(rebind: true) }
         } else if volume == nil || bus == nil { return }
         if case .absolute(let value) = change {
@@ -466,5 +431,27 @@ final class Panel: ObservableObject, Identifiable {
 extension NSScreen {
     var displayID: CGDirectDisplayID? {
         (deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value
+    }
+}
+
+// Borderless windows can still be constrained below the menu bar by AppKit.
+@MainActor
+final class DisplayShade: NSWindow {
+    override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect { frameRect }
+    override var canBecomeKey: Bool { false }
+    override var canBecomeMain: Bool { false }
+
+    init(frame: CGRect) {
+        super.init(contentRect: frame, styleMask: .borderless, backing: .buffered, defer: false)
+        isReleasedWhenClosed = false
+        ignoresMouseEvents = true
+        isOpaque = false
+        hasShadow = false
+        backgroundColor = .black
+        level = NSWindow.Level(rawValue: max(NSWindow.Level.statusBar.rawValue,
+                                             NSWindow.Level.popUpMenu.rawValue) + 1)
+        collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle, .fullScreenAuxiliary]
+        setAccessibilityElement(false)
+        setFrame(frame, display: false)
     }
 }

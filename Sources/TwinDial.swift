@@ -203,7 +203,6 @@ final class MenuBarController: NSObject, NSApplicationDelegate, NSPopoverDelegat
             preferences = window
         }
         desk.refreshInputs()
-        if desk.section == 2 && desk.distanceConfig.enabled { desk.proximity.configure(desk.distanceConfig, preview: true) }
         NSApp.activate()
         preferences?.makeKeyAndOrderFront(nil)
     }
@@ -326,15 +325,6 @@ final class MenuBarController: NSObject, NSApplicationDelegate, NSPopoverDelegat
             button?.image = active ? StatusIcon.active : StatusIcon.standard
             button?.toolTip = "TwinDial · " + L("Keep Awake") + " ⌥ + " + L("Click")
         }.store(in: &observers)
-    }
-
-    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        guard desk.proximity.displays.busy else { return .terminateNow }
-        Task { @MainActor in
-            await desk.proximity.shutdown()
-            sender.reply(toApplicationShouldTerminate: true)
-        }
-        return .terminateLater
     }
 
     func applicationWillTerminate(_ notification: Notification) {

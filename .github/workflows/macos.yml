@@ -79,7 +79,7 @@ jobs:
       - name: Select Xcode 26.3 on macOS 15
         if: needs.publish.result == 'success'
         run: echo "DEVELOPER_DIR=/Applications/Xcode_26.3.app/Contents/Developer" >> "$GITHUB_ENV"
-      - name: Check the published update from TwinDial 0.5.x and 0.6.x
+      - name: Check the published update from TwinDial 0.5.x through 0.7.0
         env:
           GH_TOKEN: ${{ github.token }}
           PUBLISHED: ${{ needs.publish.result }}
@@ -89,22 +89,11 @@ jobs:
           if [[ "$PUBLISHED" == success || "$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName --jq .tagName)" == "v$version" ]]; then
             expected="$version"
           fi
-          if [[ -n "$expected" && "$expected" != "0.6.4" ]]; then
-            bash Tests/LiveUpdate.sh "$expected" 0.6.4
-          fi
-          if [[ -n "$expected" && "$expected" != "0.6.3" ]]; then
-            bash Tests/LiveUpdate.sh "$expected" 0.6.3
-          fi
-          if [[ -n "$expected" && "$expected" != "0.6.2" ]]; then
-            bash Tests/LiveUpdate.sh "$expected" 0.6.2
-          fi
-          if [[ -n "$expected" && "$expected" != "0.6.1" ]]; then
-            bash Tests/LiveUpdate.sh "$expected" 0.6.1
+          if [[ -n "$expected" ]]; then
+            for baseline in 0.7.0 0.6.4 0.6.3 0.6.2 0.6.1 0.6.0 0.5.1; do
+              if [[ "$expected" != "$baseline" ]]; then
+                bash Tests/LiveUpdate.sh "$expected" "$baseline"
+              fi
+            done
           fi
           bash Tests/LiveUpdate.sh "$expected" 0.5.0
-          if [[ -n "$expected" && "$expected" != "0.5.1" ]]; then
-            bash Tests/LiveUpdate.sh "$expected" 0.5.1
-          fi
-          if [[ -n "$expected" && "$expected" != "0.6.0" ]]; then
-            bash Tests/LiveUpdate.sh "$expected" 0.6.0
-          fi

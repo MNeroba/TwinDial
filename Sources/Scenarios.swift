@@ -1,14 +1,13 @@
 import SwiftUI
 
 enum Scenario: String, CaseIterable {
-    case evening, headphones, desk, away, video, custom
+    case evening, headphones, desk, video, custom
 
     var title: String {
         switch self {
         case .evening: L("Evening")
         case .headphones: L("Headphones")
         case .desk: L("Workstation")
-        case .away: L("Dim when away")
         case .video: L("Video player")
         case .custom: L("Custom rule")
         }
@@ -19,7 +18,6 @@ enum Scenario: String, CaseIterable {
         case .evening: L("Set display brightness on a schedule")
         case .headphones: L("Switch sound when headphones connect")
         case .desk: L("Apply a profile when a display connects")
-        case .away: L("Use Apple Watch or AirPods")
         case .video: L("Keep displays awake while an app is open")
         case .custom: L("Combine conditions and choose a profile")
         }
@@ -30,7 +28,6 @@ enum Scenario: String, CaseIterable {
         case .evening: "moon.fill"
         case .headphones: "headphones"
         case .desk: "display"
-        case .away: "figure.walk"
         case .video: "play.rectangle.fill"
         case .custom: "slider.horizontal.3"
         }
@@ -40,7 +37,6 @@ enum Scenario: String, CaseIterable {
         case .evening: "indigo"
         case .headphones: "blue"
         case .desk: "purple"
-        case .away: "teal"
         case .video: "orange"
         case .custom: "system"
         }
@@ -81,15 +77,13 @@ struct ScenarioPicker: View {
     var body: some View {
         if let custom {
             RuleEditor(desk: desk, audio: audio, controls: controls, rule: custom, proposed: proposed)
-        } else if selected == .away {
-            DeviceSetup(desk: desk, draft: desk.data.preferences.dimming)
         } else if let selected {
             QuickScenario(desk: desk, controls: controls, audio: audio, kind: selected, back: { self.selected = nil })
         } else {
             VStack(alignment: .leading, spacing: 14) {
                 Text(L("Add scenario")).font(.title2.bold())
                 LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 10) {
-                    ForEach(Scenario.allCases, id: \.self) { kind in
+                    ForEach(Scenario.allCases.filter { $0 != .custom }, id: \.self) { kind in
                         Button { open(kind) } label: {
                             VStack(alignment: .leading, spacing: 7) {
                                 HStack(spacing: 9) {
@@ -104,7 +98,13 @@ struct ScenarioPicker: View {
                         }.buttonStyle(.plain)
                     }
                 }
-                HStack { Spacer(); Button(L("Cancel")) { dismiss() }.keyboardShortcut(.cancelAction) }
+                HStack {
+                    Button { open(.custom) } label: {
+                        Label(Scenario.custom.title, systemImage: Scenario.custom.icon)
+                    }.help(Scenario.custom.description)
+                    Spacer()
+                    Button(L("Cancel")) { dismiss() }.keyboardShortcut(.cancelAction)
+                }
             }.padding(22).frame(width: 520)
                 .background(Color(nsColor: .windowBackgroundColor))
         }

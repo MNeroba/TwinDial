@@ -60,7 +60,6 @@ extension Workspace {
             alert.addButton(withTitle: L("Cancel"))
             guard alert.runModal() == .alertFirstButtonReturn else { return }
             new.automation = false
-            new.preferences.dimming.enabled = false
             new.automaticInstall = data.automaticInstall
             new.automaticChecks = data.automaticChecks
             for i in new.profiles.indices { new.profiles[i].allowUnmute = false }
