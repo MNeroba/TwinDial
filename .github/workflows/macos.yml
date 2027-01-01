@@ -13,14 +13,14 @@ permissions:
   contents: read
 jobs:
   verify:
-    runs-on: ${{ (inputs.compatibility || contains(github.event.head_commit.message, '[macos-15]')) && 'macos-15' || 'macos-26' }}
+    runs-on: ${{ inputs.compatibility && 'macos-15' || 'macos-26' }}
     timeout-minutes: 12
     steps:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
       - name: Select Xcode 26.3 for compatibility checks
-        if: inputs.compatibility || contains(github.event.head_commit.message, '[macos-15]')
+        if: inputs.compatibility
         run: echo "DEVELOPER_DIR=/Applications/Xcode_26.3.app/Contents/Developer" >> "$GITHUB_ENV"
       - run: bash test.sh
       - run: bash build.sh
@@ -65,10 +65,13 @@ jobs:
   live-update:
     needs: [verify, publish]
     if: >-
-      !cancelled() && !inputs.compatibility && !contains(github.event.head_commit.message, '[macos-15]') &&
+      !cancelled() && !inputs.compatibility &&
       github.ref == 'refs/heads/main' && github.event_name != 'pull_request' &&
       needs.verify.result == 'success' && (needs.publish.result == 'success' || needs.publish.result == 'skipped')
-    runs-on: macos-26
+    # Exercise the published macOS 26 package on an earlier supported system.
+    runs-on: macos-15
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
     timeout-minutes: 6
     steps:
       - uses: actions/checkout@v6
