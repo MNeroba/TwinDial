@@ -144,10 +144,10 @@ struct RuleSummary: View {
                 .font(.headline)
             Text(rule.conditions.map { L($0.trigger.rawValue) + " " + $0.summary }
                 .joined(separator: " " + L(rule.any == true ? "OR" : "AND") + " ")).fixedSize(horizontal: false, vertical: true)
-            Text(days + " · " + L("Priority") + " \(rule.rank)" + (rule.reversible ? " ↩" : ""))
-                .font(.caption).foregroundStyle(.secondary)
-            if let next { Text(L("Next scheduled start") + " · " + next.formatted(date: .abbreviated, time: .shortened)).font(.caption) }
             DisclosureGroup(L("Test rule"), isExpanded: $test) {
+                Text(days + " · " + L("Priority") + " \(rule.rank)" + (rule.reversible ? " ↩" : ""))
+                    .foregroundStyle(.secondary)
+                if let next { Text(L("Next scheduled start") + " · " + next.formatted(date: .abbreviated, time: .shortened)) }
                 if let state = desk.snapshot {
                     ForEach(rule.conditions) { condition in
                         let ok = condition.matches(state, days: rule.any == true ? rule.days : nil)
@@ -212,16 +212,17 @@ struct WelcomeCard: View {
         VStack(alignment: .leading, spacing: 7) {
             Text(L("Welcome to TwinDial")).font(.headline)
             Text(L("Control brightness, audio and sleep from the menu bar.")).font(.callout)
-            Text((controls.panels.map(\.name) + [controls.audio.name]).joined(separator: " · "))
-                .font(.caption).lineLimit(2).foregroundStyle(.secondary)
             if !controls.listening {
                 Button(L("Allow Accessibility for media keys")) { controls.request() }
-                Text(L("Sliders work without Accessibility.")).font(.caption)
+                    .help(L("Sliders work without Accessibility."))
             }
             Toggle(L("Open at login"), isOn: Binding(get: { controls.login }, set: { controls.setLogin($0) }))
-            Toggle(L("Check daily"), isOn: $desk.data.automaticChecks)
-            Toggle(L("Install verified updates on quit"), isOn: $desk.data.automaticInstall)
-                .disabled(!desk.data.automaticChecks)
+            Toggle(L("Automatically update on quit"), isOn: Binding(
+                get: { desk.data.automaticChecks && desk.data.automaticInstall },
+                set: { enabled in
+                    if enabled { desk.data.automaticChecks = true }
+                    desk.data.automaticInstall = enabled
+                }))
             HStack {
                 Button(L("Skip"), action: done).buttonStyle(.plain)
                 Spacer()

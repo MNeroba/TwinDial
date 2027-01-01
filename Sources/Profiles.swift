@@ -82,7 +82,21 @@ struct DeskRule: Identifiable, Codable, Equatable {
         }
     }
     var conditions: [RuleCondition] { [first] + (extra ?? []) }
-    var rank: Int { priority ?? 0 }
+    // Existing nil priorities retain their original ordering.
+    var automaticPriority: Bool?
+    var rank: Int {
+        guard automaticPriority == true else { return priority ?? 0 }
+        let weights = conditions.map { condition -> Int in
+            switch condition.trigger {
+            case .time, .window, .mains, .unplugged: return 10
+            case .low, .ac, .battery: return 20
+            case .connected, .disconnected, .attached, .detached, .audio, .audioOff, .screen, .screenOff: return 30
+            default: return 40
+            }
+        }
+        if any == true { return weights.min() ?? 0 }
+        return (weights.max() ?? 0) + min(9, weights.count - 1)
+    }
 
     func matches(_ s: DeskSnapshot) -> Bool {
         guard enabled else { return false }
@@ -208,6 +222,9 @@ struct DeskOptions: Codable, Equatable {
     var remember = false
     var safe = false
     var cap = 40
+    static let builtInMic = "TwinDial:builtInInput"
+    static let autoInterface = "TwinDial:activeInterface"
+    var adaptiveActivity: Bool?
     var smartMic = ""
     var muteKey = false
     var lowAlert = false
@@ -265,6 +282,7 @@ struct ProximityOptions: Codable, Equatable {
     var delay = 20
     var opacity = 75
     var disconnect = false
+    var adaptiveSignal: Bool?
     var calibrations: [String: SignalCalibration]?
     var calibration: SignalCalibration? { calibrations?[address] }
     var signalLifetime: Double {
@@ -315,12 +333,12 @@ struct DistanceGate {
     }
 
     mutating func sample(_ signal: Int?, disconnected: Bool, idle: Double, now: Double,
-                         config: ProximityOptions, fresh: Bool = true) {
+                         config: ProximityOptions, fresh: Bool = true, adjustment: Int = 0) {
         let le = config.address.hasPrefix("ble:")
         let valid = signal.flatMap { (-126 ... -1).contains($0) ? $0 : nil }
         let lostConnection = !le && disconnected && config.disconnect
-        let close = valid.map { $0 >= config.returnThreshold } ?? false
-        let weak = valid.map { $0 <= config.threshold } ?? false
+        let close = valid.map { $0 >= config.returnThreshold + adjustment } ?? false
+        let weak = valid.map { $0 <= config.threshold + adjustment } ?? false
         let active = !idle.isFinite || idle < 1.5
 
         // Hold the previous nearby observation across a short LE radio gap.

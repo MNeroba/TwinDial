@@ -69,3 +69,24 @@ struct CalibrationRun {
         window.add(signal, at: time)
     }
 }
+
+// Estimate small changes in the room only during confirmed use at the desk.
+// Never persist the drift or learn from a user walking away.
+struct DeskSignal {
+    private var readings: [(Double, Int)] = []
+    private(set) var offset = 0
+
+    mutating func observe(_ value: Int, at time: Double, reference: SignalCalibration) {
+        guard value >= reference.returnThreshold, abs(value - reference.desk) <= 8,
+              time.isFinite, readings.last.map({ time - $0.0 >= 0.7 }) ?? true else { return }
+        readings.removeAll { time - $0.0 > 90 }
+        readings.append((time, value))
+        if readings.count > 9 { readings.removeFirst() }
+        guard readings.count >= 7 else { return }
+        let sorted = readings.map { $0.1 }.sorted()
+        let shift = sorted[sorted.count / 2] - reference.desk
+        let minShift = max(-3, -95 - reference.threshold, reference.away + 1 - reference.threshold)
+        let maxShift = min(3, -45 - reference.threshold, reference.desk - reference.returnThreshold)
+        offset = min(maxShift, max(minShift, shift))
+    }
+}

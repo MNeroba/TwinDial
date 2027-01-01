@@ -96,6 +96,8 @@ final class KeepAwake: NSObject, ObservableObject {
     var networkThreshold = 100
     var idleSeconds = 60
     var networkInterface = ""
+    var adaptiveActivity = false
+    var chooseInterface = false
     private(set) var revision = 0
     @Published private(set) var detail = ""
     private var lastBusy = 0.0
@@ -239,6 +241,7 @@ final class KeepAwake: NSObject, ObservableObject {
             monitor = Task { [weak self] in
                 var sample: ActivitySample?
                 var previousCPU: TaskCPU?
+                var detector = ActivityThreshold()
                 while !Task.isCancelled {
                     do { try await Task.sleep(for: .seconds(3)) } catch { return }
                     if case .activity(let network, let threshold, let grace) = condition {
@@ -251,8 +254,9 @@ final class KeepAwake: NSObject, ObservableObject {
                             continue
                         }
                         if let old = sample {
-                            let rate = current.rate(since: old, network: network)
-                            if rate >= Double(threshold) { self.lastBusy = current.time }
+                            let rate = current.rate(since: old, network: network, busiestOnly: self.chooseInterface)
+                            let limit = self.adaptiveActivity ? detector.threshold(for: rate, network: network) : Double(threshold)
+                            if rate >= limit { self.lastBusy = current.time }
                             let left = max(0, grace - Int(now - self.lastBusy))
                             self.detail = String(format: "%.1f", rate) + (network ? " KiB/s" : "% CPU") +
                                 " · " + L("Idle time") + " \(left) s"
@@ -269,7 +273,8 @@ final class KeepAwake: NSObject, ObservableObject {
                             continue
                         }
                         if let previousCPU, let rate = current.percent(since: previousCPU) {
-                            if rate >= Double(threshold) { self.lastBusy = current.time }
+                            let limit = self.adaptiveActivity ? detector.threshold(for: rate, network: false) : Double(threshold)
+                            if rate >= limit { self.lastBusy = current.time }
                             let left = max(0, grace - Int(current.time - self.lastBusy))
                             self.detail = String(format: "%.1f%% CPU", rate) + " · " + L("Idle time") + " \(left) s"
                             if left == 0 { self.finish(L("Activity ended")); return }
@@ -401,10 +406,10 @@ struct AwakeRow: View {
                     Button(L("While downloading")) {
                         awake.startDownloads([URL.downloadsDirectory] + awake.downloadFolders)
                     }
-                    Button(L("Network") + " ≥ \(awake.networkThreshold) KiB/s") {
+                    Button(awake.adaptiveActivity ? L("While network is active") : L("Network") + " ≥ \(awake.networkThreshold) KiB/s") {
                         awake.start(limit: .activity(network: true, threshold: awake.networkThreshold, grace: awake.idleSeconds))
                     }
-                    Button("CPU ≥ \(awake.cpuThreshold)%") {
+                    Button(awake.adaptiveActivity ? L("While CPU is busy") : "CPU ≥ \(awake.cpuThreshold)%") {
                         awake.start(limit: .activity(network: false, threshold: awake.cpuThreshold, grace: awake.idleSeconds))
                     }
                     Menu(L("CPU by app")) {

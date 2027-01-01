@@ -50,10 +50,20 @@ struct AudioSettings: View {
             Toggle(L("Low Bluetooth battery alert"), isOn: $options.lowAlert)
             if options.lowAlert { PercentOption(title: L("Threshold"), value: $options.lowCharge, range: 5...50) }
         }
+        Section { SettingsLink(pane: .routing, desk: desk) }
+    }
+}
+
+struct RoutingSettings: View {
+    @ObservedObject var desk: Workspace
+    @ObservedObject var audio: AudioOutputs
+    @Binding var options: DeskOptions
+    var body: some View {
         Section(L("Microphone")) {
             Picker(L("Preferred input for Bluetooth"), selection: $options.smartMic) {
                 Text(L("Unchanged")).tag("")
-                if !options.smartMic.isEmpty && !desk.inputs.contains(where: { $0.id.uid == options.smartMic }) {
+                Text(L("Prefer built-in microphone")).tag(DeskOptions.builtInMic)
+                if !options.smartMic.isEmpty && options.smartMic != DeskOptions.builtInMic && !desk.inputs.contains(where: { $0.id.uid == options.smartMic }) {
                     Text(L("Disconnected")).tag(options.smartMic)
                 }
                 ForEach(desk.inputs) { Text($0.menuName(in: desk.inputs)).tag($0.id.uid) }
@@ -124,15 +134,31 @@ struct AwakeSettings: View {
             Toggle(L("Stop on low battery"), isOn: $options.protect)
             if options.protect { PercentOption(title: L("Threshold"), value: $options.floor, range: 5...90) }
         }
-        Section(L("Activity thresholds")) {
-            PercentOption(title: "CPU", value: $options.cpu, range: 5...95)
+        Section {
+            SettingsLink(pane: .activity, desk: desk, detail: L(options.adaptiveActivity == true ? "Automatic" : "Manual"))
+        }
+    }
+}
+
+struct ActivitySettings: View {
+    @Binding var options: DeskOptions
+    var body: some View {
+        Section {
+            Toggle(L("Adapt CPU and network thresholds"), isOn: Binding(
+                get: { options.adaptiveActivity == true }, set: { options.adaptiveActivity = $0 }))
+            if options.adaptiveActivity != true {
+                PercentOption(title: "CPU", value: $options.cpu, range: 5...95)
+                Stepper(L("Network") + " · \(options.network) KiB/s", value: $options.network, in: 25...5000, step: 25)
+            }
+            Stepper(L("Idle time") + " · \(options.grace) s", value: $options.grace, in: 15...600, step: 15)
             Picker(L("Network interface"), selection: Binding(get: { options.interface ?? "" }, set: { options.interface = $0 })) {
+                Text(L("Automatic")).tag(DeskOptions.autoInterface)
                 Text(L("All interfaces")).tag("")
                 let names = Set(ActivitySample.read(network: true)?.traffic.keys.map { $0 } ?? []).union([options.interface ?? ""])
-                ForEach(names.filter { !$0.isEmpty }.sorted(), id: \.self) { Text($0).tag($0) }
+                ForEach(names.filter { !$0.isEmpty && $0 != DeskOptions.autoInterface }.sorted(), id: \.self) {
+                    Text($0).tag($0)
+                }
             }
-            Stepper(L("Network") + " · \(options.network) KiB/s", value: $options.network, in: 25...5000, step: 25)
-            Stepper(L("Idle time") + " · \(options.grace) s", value: $options.grace, in: 15...600, step: 15)
         }
         Section(L("Download folders")) {
             Label(URL.downloadsDirectory.path, systemImage: "arrow.down.circle")
@@ -164,8 +190,6 @@ struct AppearanceSettings: View {
 
     var body: some View {
         Section(L("Appearance")) {
-            Toggle(L("Compact mode"), isOn: $options.compact)
-            Toggle(L("Scroll to adjust"), isOn: Binding(get: { options.wheel != false }, set: { options.wheel = $0 }))
             Toggle(L("Set up profiles"), isOn: Binding(get: { options.hideSetup != true }, set: { options.hideSetup = !$0 }))
             PercentOption(title: L("Panel opacity"), value: $options.opacity, range: 60...100)
         }

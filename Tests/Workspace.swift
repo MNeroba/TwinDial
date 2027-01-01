@@ -111,6 +111,7 @@ struct WorkspaceTests {
         gate.sample(nil, disconnected: true, idle: 0, now: 146, config: fallback)
         precondition(!gate.dimmed, "Input immediately restores light")
         testDepartures()
+        try testAutomaticSettings()
         var atDesk = CalibrationRun(away: false, started: 0)
         var atDoor = CalibrationRun(away: true, started: 10)
         for t in 0..<10 {
@@ -213,6 +214,49 @@ struct WorkspaceTests {
         precondition(!ReleaseInfo.valid(Data("oops".utf8), asset: asset))
         precondition(ReleaseInfo.components("0.1.1.dev") == nil && ReleaseInfo.components("../1") == nil)
         print("Workspace and update tests passed")
+    }
+
+    static func testAutomaticSettings() throws {
+        let saved = SignalCalibration(desk: -55, away: -82, threshold: -74, returnThreshold: -66)
+        var signal = DeskSignal()
+        for i in 0..<7 { signal.observe(-50, at: Double(i), reference: saved) }
+        precondition(signal.offset == 3)
+        for i in 7..<20 { signal.observe(-81, at: Double(i), reference: saved) }
+        precondition(signal.offset == 3, "Away readings cannot change the baseline")
+        for i in 21..<32 { signal.observe(-60, at: Double(i), reference: saved) }
+        precondition(signal.offset == -3)
+        let profile = DeskProfile(name: "Evening")
+        let old = DeskRule(profile: profile.id, priority: 8)
+        var schedule = DeskRule(profile: profile.id, trigger: .window, minute: 1200, endMinute: 420, automaticPriority: true)
+        let video = DeskRule(profile: profile.id, trigger: .running, value: "test", automaticPriority: true)
+        precondition(video.rank > schedule.rank && old.rank == 8)
+        schedule.extra = [RuleCondition(trigger: .attached, value: "monitor")]
+        precondition(schedule.rank == 31)
+        schedule.any = true
+        precondition(schedule.rank == 10)
+        var data = DeskData(profiles: [profile], rules: [old])
+        data.preferences.dimming.select("ble:test", name: "Watch")
+        data.preferences.dimming.apply(saved)
+        data.preferences.cpu = 45
+        data.preferences.interface = "en1"
+        let oldBytes = try JSONEncoder().encode(data)
+        let restored = try DeskStore.decode(oldBytes)
+        precondition(restored.rules.first?.rank == 8 && restored.preferences.cpu == 45)
+        precondition(restored.preferences.adaptiveActivity == nil && restored.preferences.interface == "en1")
+        precondition(restored.preferences.dimming.calibration == saved)
+        data.preferences.adaptiveActivity = true
+        data.preferences.interface = DeskOptions.autoInterface
+        data.rules = [video, schedule]
+        let roundTrip = try DeskStore.decode(JSONEncoder().encode(data))
+        precondition(roundTrip.rules == data.rules && roundTrip.preferences == data.preferences)
+        var threshold = ActivityThreshold()
+        for _ in 0..<4 { _ = threshold.threshold(for: 25, network: false) }
+        precondition(threshold.threshold(for: 100, network: false) == 10)
+        let prior = ActivitySample(time: 1, busy: 1, idle: 2, traffic: ["en0":[0,0],"en1":[0,0]])
+        let later = ActivitySample(time: 2, busy: 2, idle: 3, traffic: ["en0":[2048,0],"en1":[1024,0]])
+        precondition(later.rate(since: prior, network: true, busiestOnly: true) == 2)
+        precondition(later.rate(since: prior, network: true) == 3)
+        print("Adaptive thresholds, scenario priority and migration checks passed")
     }
 
     static func testDepartures() {

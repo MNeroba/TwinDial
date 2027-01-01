@@ -52,13 +52,16 @@ private enum DeviceProbe {
 @MainActor
 final class Workspace: ObservableObject {
     let proximity = Proximity()
+    var settingUpDistance = false {
+        didSet { updateDistance() }
+    }
     var distanceConfig: ProximityOptions {
         var next = data.preferences.dimming
-        if !data.automation || pausedUntil != nil || awake.locked { next.enabled = false }
+        if !data.automation || pausedUntil != nil || awake.locked || settingUpDistance { next.enabled = false }
         return next
     }
     func updateDistance() {
-        proximity.configure(distanceConfig, preview: proximity.preview && !awake.locked)
+        proximity.configure(distanceConfig, preview: proximity.preview && !awake.locked && !settingUpDistance && distanceConfig.enabled)
     }
     private var saveTask: Task<Void, Never>?
     func flush() {
@@ -153,7 +156,9 @@ final class Workspace: ObservableObject {
 
     private func configure() {
         let options = data.preferences
-        awake.networkInterface = options.interface ?? ""
+        awake.adaptiveActivity = options.adaptiveActivity == true
+        awake.chooseInterface = options.interface == DeskOptions.autoInterface
+        awake.networkInterface = awake.chooseInterface ? "" : options.interface ?? ""
         awake.batteryFloor = options.protect ? options.floor : 0
         awake.cpuThreshold = options.cpu
         awake.networkThreshold = options.network
@@ -230,7 +235,10 @@ final class Workspace: ObservableObject {
                     guard let self, self.audio.current?.id == out.id, !self.awake.locked,
                           self.profileInput == nil, !self.manualInput else { return }
                     self.refreshInputs()
-                    if let mic = self.inputs.first(where: {  $0.id.uid == preferred }),
+                    let selected = preferred == DeskOptions.builtInMic
+                        ? self.inputs.first(where: { $0.transport == .builtIn })
+                        : self.inputs.first(where: { $0.id.uid == preferred })
+                    if let mic = selected,
                        self.input?.id != mic.id,
                        self.micMuted != true || AudioOutputInfo.inputMuted(mic) == true {
                         self.selectMic(mic, manual: false)
@@ -353,7 +361,12 @@ final class Workspace: ObservableObject {
         let first = UserDefaults.standard.data(forKey: DeskStore.legacy) == nil &&
             UserDefaults.standard.data(forKey: DeskStore.key) == nil && !UserDefaults.standard.bool(forKey: "intro.v1")
         let loaded = DeskStore.load(.standard)
-        data = loaded.0
+        var initial = loaded.0
+        if first {
+            initial.preferences.adaptiveActivity = true
+            initial.preferences.interface = DeskOptions.autoInterface
+        }
+        data = initial
         welcome = first
         proximity.displays.controls = controls
         proximity.displays.onApplied = { [weak self] name, hardware in
@@ -552,7 +565,7 @@ final class Workspace: ObservableObject {
         if let expected, !awake.locked, !switchingProfile, !modified, !partial {
             modified = changed(expected, current: capture())
         }
-        if (panelVisible() && data.showSound && data.showMic) || (section == 4 && NSApp.isActive) { refreshInputs() }
+        if (panelVisible() && data.showSound && data.showMic) || (section == SettingsPane.routing.rawValue && NSApp.isActive) { refreshInputs() }
         guard (section == 2 && NSApp.isActive) || (pausedUntil == nil && data.automation && data.rules.contains(where: \.enabled) && !awake.locked) else {
             previous = nil
             return

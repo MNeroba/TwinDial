@@ -24,6 +24,30 @@ final class Proximity: NSObject, ObservableObject, @preconcurrency CBCentralMana
     private var recentReadings: [(time: Double, value: Int)] = []
     private var central: CBCentralManager?
     private var gate = DistanceGate()
+    private var baseline = DeskSignal()
+    @Published private(set) var adjustment = 0
+    @Published private(set) var testing = false
+    private var testTask: Task<Void, Never>?
+
+    func testDimming(_ reduction: Int) {
+        guard !shuttingDown, !testing, !measuring, !dark else { return }
+        gate = DistanceGate()
+        testing = true
+        displays.show(reduction)
+        testTask = Task { [weak self] in
+            do { try await Task.sleep(for: .seconds(4)) } catch { return }
+            self?.stopTest()
+        }
+    }
+
+    func stopTest() {
+        guard testing else { return }
+        testTask?.cancel()
+        testTask = nil
+        testing = false
+        displays.hide()
+    }
+
     private var config = ProximityOptions()
     private var loop: Task<Void, Never>?
     private var search: Task<Void, Never>?
@@ -67,9 +91,13 @@ final class Proximity: NSObject, ObservableObject, @preconcurrency CBCentralMana
     private func scan() {
         let wanted = searching || (selectedBLE && (config.enabled || preview))
         guard wanted else { if central?.isScanning == true { central?.stopScan() }; return }
+        #if INTERFACE_TEST
+        return
+        #else
         if central == nil { central = CBCentralManager(delegate: self, queue: .main); return }
         guard let central, central.state == .poweredOn, !central.isScanning else { return }
         central.scanForPeripherals(withServices: nil, options: [CBCentralManagerScanOptionAllowDuplicatesKey: true])
+        #endif
     }
 
     func centralManagerDidUpdateState(_ central: CBCentralManager) {
@@ -124,6 +152,11 @@ final class Proximity: NSObject, ObservableObject, @preconcurrency CBCentralMana
             return
         }
         loop?.cancel()
+        if config.address != next.address || config.calibration != next.calibration ||
+            config.threshold != next.threshold || config.adaptiveSignal != next.adaptiveSignal {
+            baseline = DeskSignal()
+            adjustment = 0
+        }
         if config.address != next.address {
             history.removeAll()
             recentReadings.removeAll()
@@ -143,12 +176,14 @@ final class Proximity: NSObject, ObservableObject, @preconcurrency CBCentralMana
         status = ""
         scan()
         guard (next.enabled || preview), !next.address.isEmpty else { return }
+        #if !INTERFACE_TEST
         loop = Task { [weak self] in
             while !Task.isCancelled {
                 self?.poll()
                 do { try await Task.sleep(for: .seconds(1), tolerance: .milliseconds(150)) } catch { return }
             }
         }
+        #endif
     }
 
     func endPreview(_ next: ProximityOptions) {
@@ -160,6 +195,7 @@ final class Proximity: NSObject, ObservableObject, @preconcurrency CBCentralMana
     }
 
     private func poll() {
+        if testing { return }
         var signal: Int?
         var disconnected = false
         if selectedBLE {
@@ -202,7 +238,14 @@ final class Proximity: NSObject, ObservableObject, @preconcurrency CBCentralMana
             }
             let time = now
             let previous = gate
-            gate.sample(reading, disconnected: disconnected, idle: idle, now: time, config: effective, fresh: fresh)
+            if let calibration = effective.calibration, effective.threshold == calibration.threshold,
+               effective.adaptiveSignal != false, gate.armed, !gate.dimmed, gate.since == nil,
+               idle < 1.5, fresh, let reading {
+                baseline.observe(reading, at: time, reference: calibration)
+                if adjustment != baseline.offset { adjustment = baseline.offset }
+            }
+            gate.sample(reading, disconnected: disconnected, idle: idle, now: time, config: effective,
+                        fresh: fresh, adjustment: adjustment)
             diagnose(previous: previous, idle: idle, time: time, fresh: fresh, disconnected: disconnected)
             display(gate.dimmed)
         }
@@ -212,7 +255,7 @@ final class Proximity: NSObject, ObservableObject, @preconcurrency CBCentralMana
         else if reading == nil { status = gate.armed ? L("Waiting for signal") : L("No reliable signal") }
         else if !config.enabled { status = L("Preview") }
         else if !gate.armed { status = L("Move closer to arm") }
-        else if gate.since != nil || (reading ?? 0) <= config.threshold { status = L("Weak signal") }
+        else if gate.since != nil || (reading ?? 0) <= config.threshold + adjustment { status = L("Weak signal") }
         else { status = L("Nearby") }
     }
 
@@ -242,8 +285,8 @@ final class Proximity: NSObject, ObservableObject, @preconcurrency CBCentralMana
         else if gate.since != nil { state = waiting > 0 ? L("Departure timer") : L("Waiting for confirmation") }
         else if disconnected { state = L("Disconnected") }
         else if !gate.armed { state = L("Move closer to arm") }
-        else if idle < 1.5 && (reading ?? 0) <= config.threshold { state = L("Input detected") }
-        else if (reading ?? 0) < config.returnThreshold { state = L("Between thresholds") }
+        else if idle < 1.5 && (reading ?? 0) <= config.threshold + adjustment { state = L("Input detected") }
+        else if (reading ?? 0) < config.returnThreshold + adjustment { state = L("Between thresholds") }
         else { state = L("Nearby") }
         if state != previousState {
             previousState = state
@@ -335,6 +378,7 @@ final class Proximity: NSObject, ObservableObject, @preconcurrency CBCentralMana
     }
 
     func reset() {
+        stopTest()
         gate = DistanceGate()
         previousState = ""
         details = ""
@@ -356,112 +400,4 @@ final class Proximity: NSObject, ObservableObject, @preconcurrency CBCentralMana
         if value { displays.show(config.opacity) } else { displays.hide() }
     }
 
-}
-
-struct DistanceSettings: View {
-    @ObservedObject var desk: Workspace
-    @ObservedObject var sensor: Proximity
-    @Binding var config: ProximityOptions
-
-    private var signalText: String {
-        var parts = [String]()
-        if !sensor.measuring && !sensor.status.isEmpty { parts.append(sensor.status) }
-        if let reading = sensor.reading { parts.append("\(reading) dBm") }
-        if config.address.hasPrefix("ble:"), let age = sensor.signalAge {
-            parts.append(L("Last LE signal") + " \(age) s")
-        }
-        return parts.isEmpty ? L("Waiting for signal") : parts.joined(separator: " · ")
-    }
-
-    var body: some View {
-        Section(L("Dim when away")) {
-            Toggle(L("Dim when away"), isOn: $config.enabled)
-                .disabled(sensor.measuring || !config.enabled && (config.address.isEmpty || (sensor.samples < 3 && config.calibration == nil && !config.disconnect)))
-            Menu {
-                ForEach(sensor.choices) { device in
-                    Button(device.title + (device.signal.map { " · \($0) dBm" } ?? "")) {
-                        config.select(device.id, name: device.title)
-                    }
-                }
-            } label: { Text(config.name.isEmpty ? L("Select…") : config.name) }.disabled(sensor.choices.isEmpty || sensor.measuring)
-            Button(sensor.searching ? L("Scanning…") : L("Find AirPods, Apple Watch or other devices")) {
-                sensor.discover()
-            }.disabled(sensor.searching || sensor.measuring)
-            Text(L("Choose a named device. Apple Watch requires a visible, stable Bluetooth signal. No signal never means away."))
-                .font(.caption).foregroundStyle(.secondary)
-            if !sensor.status.isEmpty || sensor.measuring {
-                Label(signalText, systemImage: "antenna.radiowaves.left.and.right")
-                    .monospacedDigit()
-            }
-            if !config.address.isEmpty {
-                if !sensor.measuring && !sensor.history.isEmpty {
-                    DisclosureGroup(L("Dimming history")) {
-                        Text(sensor.history.joined(separator: "\n"))
-                            .font(.caption).monospacedDigit().textSelection(.enabled)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                    if !sensor.details.isEmpty {
-                        Text(sensor.details).font(.caption).foregroundStyle(.secondary).monospacedDigit()
-                    }
-                }
-                CalibrationControls(sensor: sensor, config: $config)
-                Group {
-                    Stepper(L("Weak signal") + " · \(config.threshold) dBm", value: $config.threshold, in: -95 ... -45)
-                    Stepper(L("Delay") + " · \(config.delay) s", value: $config.delay, in: 10...120, step: 5)
-                    Stepper(L("Dimming") + " · \(config.opacity)%", value: $config.opacity, in: 10...90, step: 5)
-                    if !config.address.hasPrefix("ble:") {
-                        Toggle(L("Also dim on disconnection"), isOn: $config.disconnect)
-                    }
-                    Text(L("Requires inactivity. Move the mouse or press a key to restore all displays."))
-                        .font(.caption).foregroundStyle(.secondary)
-                    Button(L("Forget device")) { config.forget() }
-                }.disabled(sensor.measuring)
-            }
-        }
-        .onAppear { sensor.configure(desk.distanceConfig, preview: true) }
-        .onReceive(NotificationCenter.default.publisher(for: NSWindow.willCloseNotification)) { event in
-            if (event.object as? NSWindow)?.title == "TwinDial" { sensor.endPreview(desk.distanceConfig) }
-        }
-        .onDisappear { sensor.endPreview(desk.distanceConfig) }
-    }
-}
-
-private struct CalibrationControls: View {
-    @ObservedObject var sensor: Proximity
-    @Binding var config: ProximityOptions
-    var body: some View {
-        VStack(alignment: .leading, spacing: 7) {
-            Label(L("Automatic calibration"), systemImage: "sensor.tag.radiowaves.forward").font(.headline)
-            Text(L("Each step takes 10–60 s and needs 4 readings over at least 5 s. Start step 2 at your desk. Walk for up to 10 s and stay there between the two tones."))
-                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-            if sensor.measuring {
-                HStack {
-                    ProgressView().controlSize(.small)
-                    Text(sensor.progress).monospacedDigit().fixedSize(horizontal: false, vertical: true)
-                    Spacer()
-                    Button(L("Cancel")) { sensor.cancelMeasurement() }
-                }
-            } else {
-                HStack {
-                    Button("1. " + L("At desk")) { sensor.calibrate(away: false) }
-                    Button("2. " + L("Away")) { sensor.calibrate(away: true) }
-                        .disabled(sensor.deskSample == nil)
-                }
-                if !sensor.result.isEmpty {
-                    Text(sensor.result).font(.callout).fixedSize(horizontal: false, vertical: true)
-                }
-            }
-            if let c = config.calibration {
-                Text(L("At desk") + " \(c.desk) dBm · " + L("Away") + " \(c.away) dBm")
-                    .font(.caption).foregroundStyle(.secondary)
-                if c.threshold != config.threshold {
-                    Button(L("Use calibrated threshold")) { config.threshold = c.threshold }.disabled(sensor.measuring)
-                }
-            }
-            Text(L("Dim") + " ≤ \(config.threshold) dBm · " + L("Restore") + " ≥ \(config.returnThreshold) dBm")
-                .font(.caption).monospacedDigit()
-            Text(L("Hardware first. Software covers the entire screen if needed."))
-                .font(.caption).foregroundStyle(.secondary)
-        }.padding(.vertical, 4)
-    }
 }

@@ -45,13 +45,14 @@ struct ActivitySample: Sendable {
                     idle: ticks.2, traffic: counters)
     }
 
-    func rate(since prior: Self, network: Bool) -> Double {
+    func rate(since prior: Self, network: Bool, busiestOnly: Bool = false) -> Double {
         guard time > prior.time else { return 0 }
         if network {
             var bytes = 0.0
             for (name, counts) in traffic {
                 guard let old = prior.traffic[name] else { continue }
-                for (value, last) in zip(counts, old) { bytes += Double(value &- last) }
+                let delta = zip(counts, old).reduce(0.0) { $0 + Double($1.0 &- $1.1) }
+                bytes = busiestOnly ? max(bytes, delta) : bytes + delta
             }
             return bytes / (time - prior.time) / 1024
         }
@@ -70,6 +71,22 @@ struct ActivitySample: Sendable {
             return max(0, min(100, 100 * now / full))
         }
         return nil
+    }
+}
+
+// A short rolling sample follows sustained work without learning single spikes.
+// Keep the original thresholds during warm-up and cap the adjustment.
+struct ActivityThreshold {
+    private var readings: [Double] = []
+
+    mutating func threshold(for rate: Double, network: Bool) -> Double {
+        let initial: Double = network ? 100 : 20
+        guard rate.isFinite && rate >= 0 else { return initial }
+        readings.append(rate)
+        if readings.count > 12 { readings.removeFirst() }
+        guard readings.count >= 4 else { return initial }
+        let typicalHigh = readings.sorted()[(readings.count - 1) * 3 / 4]
+        return min(network ? 512 : 40, max(network ? 50 : 10, typicalHigh * 0.4))
     }
 }
 

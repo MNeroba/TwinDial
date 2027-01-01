@@ -12,6 +12,28 @@ struct InterfaceTests {
         return size
     }
 
+    static func capture<V: View>(_ root: V, name: String) {
+        let host = NSHostingView(rootView: root)
+        let size = host.fittingSize
+        let window = NSWindow(contentRect: CGRect(origin: .zero, size: size), styleMask: [.borderless],
+                              backing: .buffered, defer: false)
+        window.appearance = NSAppearance(named: .darkAqua)
+        window.contentView = host
+        window.orderFrontRegardless()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.18))
+        host.layoutSubtreeIfNeeded()
+        window.displayIfNeeded()
+        defer { window.orderOut(nil) }
+        guard let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) else { return }
+        host.cacheDisplay(in: host.bounds, to: rep)
+        if let bytes = rep.representation(using: .jpeg, properties: [.compressionFactor: 0.82]) {
+            let code = bytes.base64EncodedString(options: .lineLength76Characters)
+            print("RENDERSTART\(name)")
+            for line in code.split(whereSeparator: \.isNewline) { print("PREVIEW_" + String(line)) }
+            print("RENDEREND\(name)")
+        }
+    }
+
     static func main() {
         let app = NSApplication.shared
         if app.applicationIconImage == nil { app.applicationIconImage = NSImage(size: NSSize(width: 32, height: 32)) }
@@ -23,11 +45,12 @@ struct InterfaceTests {
         precondition(shade.level.rawValue > NSWindow.Level.statusBar.rawValue)
         precondition(shade.level.rawValue > NSWindow.Level.mainMenu.rawValue)
         print("Full-frame click-through shade above menu bar passed")
+        if let icon = NSImage(contentsOfFile: "Assets/TwinDial.png") { app.applicationIconImage = icon }
         let controls = Controls()
         let awake = KeepAwake(power: PowerRequest(acquire: { _ in 1 }, release: { _ in true }))
         let desk = Workspace(controls, awake)
         controls.panels = [Panel(id: 1, name: "X27U"), Panel(id: 2, name: "Dell")]
-        let profile = DeskProfile(name: "Evening", symbol: "moon.fill", tint: "teal")
+        let profile = DeskProfile(name: "Вечер", lights: [controls.panels[0].deskKey: 0.25], symbol: "moon.fill", tint: "indigo")
         let rule = DeskRule(profile: profile.id, trigger: .window, minute: 1320,
                             extra: [RuleCondition(trigger: .ac)], days: [2,3,4,5,6], priority: 10,
                             restore: true, endMinute: 360)
@@ -40,13 +63,36 @@ struct InterfaceTests {
         desk.inputs = [desk.input!]
         desk.gain = 0.3
         desk.micMuted = false
+        desk.data.preferences.dimming.enabled = true
+        desk.data.preferences.dimming.delay = 10
+        desk.data.preferences.dimming.opacity = 80
+        desk.data.preferences.dimming.apply(SignalCalibration(desk: -55, away: -82, threshold: -74, returnThreshold: -66))
+        desk.proximity.configure(desk.distanceConfig, preview: true)
+        desk.proximity.status = L("Nearby")
+        desk.proximity.reading = -51
+        precondition(SettingsPane.allCases.filter { $0.parent == nil }.count == 5)
+        let headphones = Scenario.headphones.makeProfile(name: "Headphones", target: "test", levels: ["1":0.5], volume: nil)
+        precondition(headphones.output == "test" && headphones.lights.isEmpty && !headphones.changesAwake && headphones.input.isEmpty)
+        let movie = Scenario.video.makeProfile(name: "Player", target: "example.player", levels: [:], volume: nil)
+        precondition(movie.changesAwake && movie.awake == .display && movie.input.isEmpty && movie.output.isEmpty)
         for code in ["en", "ru", "lv"] {
             desk.language = code
-            for section in 0...7 {
+            desk.proximity.status = L("Nearby")
+            for section in 0...9 {
                 desk.section = section
                 let frame = size(Preferences(desk: desk, controls: controls, audio: controls.audio))
-                precondition(frame.width == 770)
+                precondition(frame.width == 770 && frame.height == 550)
+                if code == "ru" && section <= 5 && section != 3 {
+                    capture(Preferences(desk: desk, controls: controls, audio: controls.audio), name: "tab" + String(section))
+                }
             }
+            let chooser = ScenarioPicker(desk: desk, controls: controls, audio: controls.audio)
+            _ = size(chooser)
+            if code == "ru" { capture(chooser, name: "scenarios") }
+            for item in [Scenario.desk, .video, .evening, .headphones] {
+                _ = size(QuickScenario(desk: desk, controls: controls, audio: controls.audio, kind: item, back: {}))
+            }
+            _ = size(DeviceSetup(desk: desk, draft: desk.data.preferences.dimming))
             _ = size(RuleEditor(desk: desk, audio: controls.audio, controls: controls, rule: rule))
             _ = size(ProfileEditor(desk: desk, audio: controls.audio, controls: controls, profile: profile))
             func measure() -> CGSize {

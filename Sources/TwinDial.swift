@@ -203,7 +203,7 @@ final class MenuBarController: NSObject, NSApplicationDelegate, NSPopoverDelegat
             preferences = window
         }
         desk.refreshInputs()
-        if desk.section == 2 { desk.proximity.configure(desk.distanceConfig, preview: true) }
+        if desk.section == 2 && desk.distanceConfig.enabled { desk.proximity.configure(desk.distanceConfig, preview: true) }
         NSApp.activate()
         preferences?.makeKeyAndOrderFront(nil)
     }

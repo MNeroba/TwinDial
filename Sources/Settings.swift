@@ -7,55 +7,60 @@ struct Preferences: View {
     @State private var rule: DeskRule?
     @State private var deletingRule: UUID?
 
-    private let tabs: [(Int, String, String)] = [
-        (0,"General","gearshape"), (4,"Audio","headphones"), (5,"Keep Awake","cup.and.saucer"),
-        (1,"Profiles","square.stack.3d.up"), (2,"Automation","bolt"), (6,"Appearance","slider.horizontal.3"),
-        (3,"Updates","arrow.down.circle"), (7,"Diagnostics","stethoscope")
-    ]
+    @State private var choosing = false
+    @State private var showDevice = false
+    private var pane: SettingsPane { SettingsPane(rawValue: desk.section) ?? .general }
 
     var body: some View {
         HStack(spacing: 0) {
-            VStack(alignment: .leading, spacing: 5) {
-                HStack {
-                    Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 36, height: 36)
-                    VStack(alignment: .leading) {
-                        Text("TwinDial").font(.headline)
-                        Text(desk.updates.version).font(.caption).foregroundStyle(.secondary)
-                    }
-                }.padding(.bottom, 14)
-                ForEach(tabs, id: \.0) { tab in
-                    Button { desk.section = tab.0 } label: {
-                        HStack(spacing: 8) {
-                            Image(systemName: tab.2).foregroundStyle(Color.accentColor).frame(width: 20)
-                            Text(L(tab.1)).lineLimit(1).minimumScaleFactor(0.85)
-                            Spacer(minLength: 0)
-                        }
-                        .padding(8).contentShape(Rectangle())
-                        .background(desk.section == tab.0 ? Color.accentColor.opacity(0.15) : Color.clear,
-                                    in: RoundedRectangle(cornerRadius: 8))
-                    }.buttonStyle(.plain)
-                }
-                Spacer()
-            }.padding(12).frame(width: 186).background(.regularMaterial)
+            SettingsSidebar(desk: desk, pane: pane)
             Divider()
             VStack(spacing: 0) {
-                Text(L(tabs.first { $0.0 == desk.section }?.1 ?? "General"))
-                    .font(.title2.bold()).frame(maxWidth: .infinity, alignment: .leading).padding([.top,.horizontal], 20)
+                HStack(spacing: 10) {
+                    if let parent = pane.parent {
+                        Button { desk.section = parent.rawValue } label: {
+                            Image(systemName: "chevron.left").font(.headline)
+                        }.buttonStyle(.borderless).help(parent.title).accessibilityLabel(parent.title)
+                    }
+                    Text(pane.title).font(.system(size: 21, weight: .bold))
+                    Spacer()
+                    if pane == .profiles {
+                        Button { desk.editRequest = desk.newProfile() } label: {
+                            Label(L("Save current setup"), systemImage: "plus")
+                        }.buttonStyle(.borderedProminent)
+                    }
+                    if pane == .automation { automationActions }
+                }.padding(.horizontal, 22).padding(.top, 18)
+                if !desk.message.isEmpty {
+                    HStack {
+                        Text(desk.message).font(.callout)
+                        Spacer()
+                        Button { desk.message = "" } label: { Image(systemName: "xmark") }
+                            .buttonStyle(.borderless).accessibilityLabel(L("Close"))
+                    }.padding(.horizontal, 22).padding(.top, 8)
+                }
                 Form {
-                    switch desk.section {
-                    case 1: profiles
-                    case 2: automation
-                    case 3: UpdateSettings(desk: desk, updates: desk.updates)
-                    case 4: AudioSettings(desk: desk, audio: audio, options: $desk.data.preferences)
-                    case 5: AwakeSettings(desk: desk, options: $desk.data.preferences)
-                    case 7: Diagnostics(desk: desk, controls: controls, audio: audio, updates: desk.updates)
-                    case 6: AppearanceSettings(desk: desk, options: $desk.data.preferences)
-                    default: general
+                    switch pane {
+                    case .profiles: profiles
+                    case .automation: automation
+                    case .updates: UpdateSettings(desk: desk, updates: desk.updates)
+                    case .devices:
+                        displays
+                        AudioSettings(desk: desk, audio: audio, options: $desk.data.preferences)
+                    case .routing: RoutingSettings(desk: desk, audio: audio, options: $desk.data.preferences)
+                    case .awake: AwakeSettings(desk: desk, options: $desk.data.preferences)
+                    case .activity: ActivitySettings(options: $desk.data.preferences)
+                    case .diagnostics: Diagnostics(desk: desk, controls: controls, audio: audio, updates: desk.updates)
+                    case .appearance: AppearanceSettings(desk: desk, options: $desk.data.preferences)
+                    case .general: general
                     }
                 }.formStyle(.grouped).id(desk.language + String(desk.section))
             }
         }
         .frame(width: 770, height: 550)
+        .sheet(isPresented: $choosing) {
+            ScenarioPicker(desk: desk, controls: controls, audio: audio)
+        }
         .sheet(item: $desk.editRequest) { item in
             ProfileEditor(desk: desk, audio: audio, controls: controls, profile: item)
         }
@@ -82,25 +87,44 @@ struct Preferences: View {
 
     private var general: some View {
         Group {
-            Section(L("Menu bar")) {
+            Section {
                 Toggle(L("Open at login"), isOn: Binding(get: { controls.login }, set: { controls.setLogin($0) }))
                 if !controls.loginError.isEmpty { Text(controls.loginError).foregroundStyle(.orange) }
-                if !controls.listening {
-                    Button(L("Allow Accessibility for media keys")) { controls.request() }
-                    Text(L("Sliders work without Accessibility.")).font(.caption).foregroundStyle(.secondary)
-                }
                 Picker(L("Language"), selection: $desk.language) {
                     Text(L("System")).tag("auto")
                     Text("English").tag("en")
                     Text("Русский").tag("ru")
                     Text("Latviešu").tag("lv")
                 }
-                Toggle(L("Sound"), isOn: $desk.data.showSound)
-                Toggle(L("Microphone"), isOn: $desk.data.showMic).disabled(!desk.data.showSound)
-                Toggle(L("Bluetooth battery when available"), isOn: $desk.data.showBattery).disabled(!desk.data.showSound)
-                Toggle(L("Brightness"), isOn: $desk.data.showDisplays)
-                Toggle(L("Keep Awake"), isOn: $desk.data.showAwake)
+                if !controls.listening {
+                    Button(L("Allow Accessibility for media keys")) { controls.request() }
+                        .help(L("Sliders work without Accessibility."))
+                }
             }
+            Section(L("Menu bar")) {
+                Toggle(L("Compact mode"), isOn: $desk.data.preferences.compact)
+                Toggle(L("Scroll to adjust"), isOn: Binding(get: { desk.data.preferences.wheel != false },
+                      set: { desk.data.preferences.wheel = $0 }))
+                DisclosureGroup(L("Visible controls")) {
+                    Toggle(L("Sound"), isOn: $desk.data.showSound)
+                    if desk.data.showSound {
+                        Toggle(L("Microphone"), isOn: $desk.data.showMic)
+                        Toggle(L("Bluetooth battery when available"), isOn: $desk.data.showBattery)
+                    }
+                    Toggle(L("Brightness"), isOn: $desk.data.showDisplays)
+                    Toggle(L("Keep Awake"), isOn: $desk.data.showAwake)
+                }
+            }
+            Section {
+                SettingsLink(pane: .appearance, desk: desk)
+                SettingsLink(pane: .updates, desk: desk,
+                    detail: desk.data.automaticChecks ? L(desk.data.automaticInstall ? "Install on quit" : "Check daily") : L("Manual"))
+            }
+        }
+    }
+
+    private var displays: some View {
+        Group {
             Section(L("Displays")) {
                 Toggle(L("Link brightness"), isOn: $desk.data.linked)
                 if desk.data.linked {
@@ -110,83 +134,100 @@ struct Preferences: View {
                         Text(L("Same brightness")).tag(true)
                     }
                 }
-                ForEach(controls.panels) { panel in
-                    Toggle(L("Extra Dim") + " · " + panel.name, isOn: desk.extensionBinding(panel))
+                if !controls.panels.isEmpty {
+                    DisclosureGroup(L("Extra Dim")) {
+                        ForEach(controls.panels) { panel in
+                            Toggle(panel.name, isOn: desk.extensionBinding(panel))
+                        }
+                    }
                 }
-            }
-            Section(L("Settings")) {
-                HStack {
-                    Button(L("Export JSON")) { desk.exportSettings() }
-                    Button(L("Import JSON")) { desk.importSettings() }
-                }
-                if !desk.message.isEmpty { Text(desk.message).font(.caption) }
             }
         }
     }
 
-    private var profiles: some View {
-        Section {
-            ForEach(desk.data.profiles) { p in
-                HStack {
-                    Label(p.name, systemImage: p.id == desk.last ? desk.profileIcon : (p.symbol ?? "circle")).foregroundStyle(p.color)
-                    Spacer()
-                    if p.hotkey > 0 { Text("⌥⌘" + String(p.hotkey)).foregroundStyle(.secondary) }
-                    Button(L("Apply")) { desk.apply(p) }
-                    Button(L("Edit")) { desk.editRequest = p }
-                    Menu { ProfileActions(desk: desk, profile: p) } label: {
-                        Image(systemName: p.favorite == true ? "star.fill" : "ellipsis.circle")
-                    }.fixedSize()
-                }.help(desk.description(of: p)).contextMenu {
-                    ProfileActions(desk: desk, profile: p)
+    @ViewBuilder private var profiles: some View {
+        if desk.data.profiles.isEmpty {
+            Section {
+                ContentUnavailableView(L("Save your first profile"), systemImage: "square.stack.3d.up",
+                    description: Text(L("Save the current brightness and sound to restore them in one click.")))
+            }
+        } else {
+            Section {
+                ForEach(desk.data.profiles) { p in
+                    HStack(spacing: 10) {
+                        SettingsBadge(symbol: p.symbol ?? "square.stack.3d.up.fill", tint: p.color, side: 32)
+                        VStack(alignment: .leading, spacing: 3) {
+                            HStack(spacing: 5) {
+                                Text(p.name).lineLimit(1).font(.headline)
+                                if p.favorite == true { Image(systemName: "star.fill").foregroundStyle(.orange) }
+                                if p.id == desk.last { Image(systemName: desk.profileIcon).foregroundStyle(p.color) }
+                            }
+                            Text(desk.description(of: p).split(separator: "\n").dropFirst().joined(separator: " · "))
+                                .lineLimit(1).font(.caption).foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        if p.hotkey > 0 { Text("⌥⌘" + String(p.hotkey)).foregroundStyle(.secondary) }
+                        Button(L("Apply")) { desk.apply(p) }
+                        Button(L("Edit")) { desk.editRequest = p }
+                        Menu { ProfileActions(desk: desk, profile: p) } label: {
+                            Image(systemName: "ellipsis.circle")
+                        }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().accessibilityLabel(L("More"))
+                    }.padding(.vertical, 4).help(desk.description(of: p))
+                    .contextMenu { ProfileActions(desk: desk, profile: p) }
                 }
             }
-            Button { desk.editRequest = desk.newProfile() } label: { Label(L("Save current setup"), systemImage: "plus.circle") }
-            Text(L("Profiles use display and audio identifiers. Missing devices are skipped."))
-                .font(.caption).foregroundStyle(.secondary)
         }
+    }
+
+    @ViewBuilder private var automationActions: some View {
+        if let end = desk.pausedUntil {
+            Button(L("Resume") + " · " + end.formatted(date: .omitted, time: .shortened)) { desk.pause(0) }
+        } else if desk.data.automation {
+            Menu {
+                ForEach([15, 30, 60, 120], id: \.self) { m in
+                    Button("\(m) " + L("min")) { desk.pause(m) }
+                }
+            } label: { Label(L("Pause"), systemImage: "pause.circle") }.fixedSize()
+        }
+        Toggle(L("Enable automation"), isOn: $desk.data.automation).labelsHidden()
+            .toggleStyle(.switch).help(L("Enable automation")).accessibilityLabel(L("Enable automation"))
     }
 
     @ViewBuilder private var automation: some View {
-        Section {
-            Toggle(L("Enable automation"), isOn: $desk.data.automation)
-            Toggle(L("Recheck after wake"), isOn: $desk.data.preferences.wake)
-            if let end = desk.pausedUntil {
-                Button(L("Resume") + " · " + end.formatted(date: .omitted, time: .shortened)) { desk.pause(0) }
-            } else {
-                Menu(L("Pause")) {
-                    ForEach([15, 30, 60, 120], id: \.self) { m in
-                        Button("\(m) " + L("min")) { desk.pause(m) }
-                    }
-                }.disabled(!desk.data.automation)
-            }
+        if !desk.data.automation || desk.pausedUntil != nil {
+            Label(L(desk.data.automation ? "Paused" : "Automation is off"), systemImage: "pause.circle")
+                .foregroundStyle(.orange)
         }
-        DistanceSettings(desk: desk, sensor: desk.proximity, config: $desk.data.preferences.dimming)
-        Section(L("Conditions")) {
+        DistanceSettings(desk: desk, sensor: desk.proximity, config: $desk.data.preferences.dimming, showDevice: $showDevice)
+        Section {
             ForEach($desk.data.rules) { $item in
-                HStack {
-                    Toggle("", isOn: $item.enabled).labelsHidden()
+                HStack(alignment: .top, spacing: 10) {
+                    Toggle("", isOn: $item.enabled).labelsHidden().toggleStyle(.switch).controlSize(.small)
+                        .accessibilityLabel(L("Enable rule"))
                     RuleSummary(desk: desk, rule: item)
                     Spacer()
                     Button(L("Edit")) { rule = item }
-                    Button(role: .destructive) {
-                        deletingRule = item.id
-                    } label: { Image(systemName: "trash") }
-                }
+                    Menu {
+                        Button(L("Delete"), role: .destructive) { deletingRule = item.id }
+                    } label: { Image(systemName: "ellipsis.circle") }
+                        .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().accessibilityLabel(L("More"))
+                }.padding(.vertical, 3)
             }.onMove { desk.data.rules.move(fromOffsets: $0, toOffset: $1) }
-            Button {
-                if let p = desk.data.profiles.first { rule = DeskRule(profile: p.id) }
-            } label: { Label(L("Add rule"), systemImage: "plus.circle") }
-                .disabled(desk.data.profiles.isEmpty)
-            Text(desk.data.profiles.isEmpty ? L("Save a profile first.") :
-                 L("Higher priority wins. Ties follow list order."))
-                .font(.caption).foregroundStyle(.secondary)
-        }
-        if !desk.history.isEmpty {
-            Section(L("History")) {
-                ForEach(Array(desk.history.enumerated()), id: \.offset) { entry in
-                    Text(entry.element).font(.caption).monospacedDigit()
+            Button { choosing = true } label: {
+                Label(L("Add scenario"), systemImage: "plus.circle.fill")
+            }.buttonStyle(.borderless)
+        } header: { Text(L("Scenarios")) }
+        Section {
+            DisclosureGroup(L("Advanced")) {
+                Toggle(L("Recheck after wake"), isOn: $desk.data.preferences.wake)
+                if !desk.history.isEmpty {
+                    DisclosureGroup(L("History")) {
+                        ForEach(Array(desk.history.enumerated()), id: \.offset) { entry in
+                            Text(entry.element).font(.caption).monospacedDigit()
+                        }
+                        Button(L("Clear")) { desk.history.removeAll() }
+                    }
                 }
-                Button(L("Clear")) { desk.history.removeAll() }
             }
         }
     }
@@ -205,12 +246,11 @@ struct UpdateSettings: View {
     @ObservedObject var desk: Workspace
     @ObservedObject var updates: Updater
     var body: some View {
-        Section("GitHub Releases") {
+        Section {
             Toggle(L("Check daily"), isOn: $desk.data.automaticChecks)
             Toggle(L("Install verified updates on quit"), isOn: $desk.data.automaticInstall)
                 .disabled(!desk.data.automaticChecks)
-            Text(L("Updates require a writable copy in Applications. GitHub provides the ZIP and SHA-256. Builds are ad hoc signed."))
-                .font(.caption).foregroundStyle(.secondary)
+
             HStack {
                 Button(L("Check now")) { updates.check(install: desk.data.automaticInstall && desk.data.automaticChecks) }
                     .disabled(updates.busy || updates.ready)
@@ -220,6 +260,7 @@ struct UpdateSettings: View {
                 }
                 Spacer()
                 Link("GitHub Releases", destination: Updater.releases)
+                    .help(L("Updates require a writable copy in Applications. GitHub provides the ZIP and SHA-256. Builds are ad hoc signed."))
             }
             if updates.ready { Button(L("Cancel download")) { updates.discard() }.disabled(updates.busy) }
             if let date = updates.lastSuccess {
@@ -242,7 +283,7 @@ struct ProfileEditor: View {
             Form {
                 Section(L("Profile")) {
                     TextField(L("Name"), text: $profile.name)
-                    ProfileStyle(profile: $profile)
+                    DisclosureGroup(L("Icon and color")) { ProfileStyle(profile: $profile) }
                     Picker(L("Shortcut"), selection: $profile.hotkey) {
                         Text(L("None")).tag(0)
                         ForEach(1...9, id: \.self) { key in
@@ -364,7 +405,7 @@ extension RuleCondition {
     }
 }
 
-private struct ConditionEditor: View {
+struct ConditionEditor: View {
     @ObservedObject var desk: Workspace
     @ObservedObject var audio: AudioOutputs
     @ObservedObject var controls: Controls
@@ -385,7 +426,7 @@ private struct ConditionEditor: View {
         }
     }
 
-    private func clock(_ binding: Binding<Int>) -> Binding<Date> {
+    static func clock(_ binding: Binding<Int>) -> Binding<Date> {
         Binding(get: {
             let time = binding.wrappedValue
             return Calendar.current.date(bySettingHour: time/60, minute: time%60, second: 0, of: Date()) ?? Date()
@@ -413,10 +454,10 @@ private struct ConditionEditor: View {
             }
             switch condition.trigger {
             case .time:
-                DatePicker(L("Time"), selection: clock($condition.minute), displayedComponents: .hourAndMinute)
+                DatePicker(L("Time"), selection: Self.clock($condition.minute), displayedComponents: .hourAndMinute)
             case .window:
-                DatePicker(L("From"), selection: clock($condition.minute), displayedComponents: .hourAndMinute)
-                DatePicker(L("Until"), selection: clock($condition.end), displayedComponents: .hourAndMinute)
+                DatePicker(L("From"), selection: Self.clock($condition.minute), displayedComponents: .hourAndMinute)
+                DatePicker(L("Until"), selection: Self.clock($condition.end), displayedComponents: .hourAndMinute)
             case .low:
                 Stepper(condition.value + "%", value: Binding(get: { Int(condition.value) ?? 20 },
                     set: { condition.value = String($0) }), in: 1...100)
@@ -444,6 +485,7 @@ struct RuleEditor: View {
     @ObservedObject var audio: AudioOutputs
     @ObservedObject var controls: Controls
     @State var rule: DeskRule
+    var proposed: DeskProfile? = nil
     @Environment(\.dismiss) private var dismiss
 
     private var extras: Binding<[RuleCondition]> {
@@ -474,11 +516,14 @@ struct RuleEditor: View {
         VStack {
             Form {
                 Section {
-                    Picker(L("Profile"), selection: $rule.profile) {
-                        ForEach(desk.data.profiles) { Text($0.name).tag($0.id) }
+                    if let proposed {
+                        Text(L("Save current setup") + " · " + proposed.name)
+                        Text(desk.description(of: proposed)).font(.caption).foregroundStyle(.secondary)
+                    } else {
+                        Picker(L("Profile"), selection: $rule.profile) {
+                            ForEach(desk.data.profiles) { Text($0.name).tag($0.id) }
+                        }
                     }
-                    Stepper(L("Priority") + " · \(rule.rank)", value: Binding(get: { rule.rank },
-                        set: { rule.priority = $0 }), in: 0...99)
                     weekdays
                     if !extras.wrappedValue.isEmpty {
                         Picker(L("Conditions"), selection: Binding(get: { rule.any == true }, set: { rule.any = $0 })) {
@@ -497,8 +542,23 @@ struct RuleEditor: View {
                         rule.extra?.removeAll { $0.id == id }
                     }
                 }
-                Button { extras.wrappedValue.append(RuleCondition()) } label: {
-                    Label(L("Add condition"), systemImage: "plus.circle")
+                Section {
+                    Button { extras.wrappedValue.append(RuleCondition()) } label: {
+                        Label(L("Add condition"), systemImage: "plus.circle")
+                    }
+                    DisclosureGroup(L("Priority") + " · " + (rule.automaticPriority == true ? L("Automatic") : String(rule.rank))) {
+                        Toggle(L("Automatic"), isOn: Binding(get: { rule.automaticPriority == true }, set: { on in
+                            if !on && rule.priority == nil { rule.priority = rule.rank }
+                            rule.automaticPriority = on
+                        }))
+                        if rule.automaticPriority != true {
+                            Stepper(L("Priority") + " · \(rule.rank)", value: Binding(get: { rule.rank },
+                                set: { rule.priority = $0 }), in: 0...99)
+                        } else {
+                            Text(L("Priority") + " · \(rule.rank)").font(.caption)
+                        }
+                        Text(L("Higher priority wins. Ties follow list order.")).font(.caption).foregroundStyle(.secondary)
+                    }
                 }
             }.formStyle(.grouped)
             HStack {
@@ -512,8 +572,12 @@ struct RuleEditor: View {
                         clean.value = condition.value.trimmingCharacters(in: .whitespacesAndNewlines)
                         return clean
                     }
-                    if let i = desk.data.rules.firstIndex(where: { $0.id == rule.id }) { desk.data.rules[i] = rule }
-                    else { desk.data.rules.append(rule) }
+                    var next = desk.data
+                    if let proposed { next.profiles.append(proposed) }
+                    if let i = next.rules.firstIndex(where: { $0.id == rule.id }) { next.rules[i] = rule }
+                    else { next.rules.append(rule) }
+                    desk.data = next
+                    desk.flush()
                     dismiss()
                 }.keyboardShortcut(.defaultAction)
                 .disabled(rule.days?.isEmpty == true || !rule.conditions.allSatisfy(\.valid))
