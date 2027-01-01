@@ -91,7 +91,7 @@ await transactions.finish(1)
 check(await waiting.value - releasedAt >= .milliseconds(50), "Shared service observes quiet period")
 await transactions.finish(1)
 
-check(AwakeInterval.allCases.map { $0.seconds } == [0,300,600,900,1800,3600,7200,18000], "Presets")
+check(AwakeInterval.allCases.map { $0.seconds } == [0,300,600,900,1800,3600,7200,18000,28800], "Presets")
 var requests = [TimeInterval]()
 var releases = [UInt32]()
 var allowRelease = true
@@ -188,4 +188,16 @@ check(awake.active && awake.error != nil, "A failed release on lock keeps the as
 allowRelease = true
 lockCenter.events.post(name: unlocked, object: nil)
 check(!awake.active && awake.error == nil, "Unlock retries a failed release")
+awake.allowLocked = true
+awake.start(.hour, mode: .system)
+lockCenter.events.post(name: locked, object: nil)
+check(awake.active && awake.locked, "Opt-in locked Mac-only session")
+lockCenter.events.post(name: unlocked, object: nil)
+awake.start(.hour, mode: .display)
+lockCenter.events.post(name: locked, object: nil)
+check(!awake.active, "Display sessions always end on lock")
+lockCenter.events.post(name: unlocked, object: nil)
+awake.start(until: Date().addingTimeInterval(100))
+check(awake.timed && requests.last! > 90 && requests.last! <= 100, "Absolute deadline")
+awake.stop()
 print("Passed: \(count)")

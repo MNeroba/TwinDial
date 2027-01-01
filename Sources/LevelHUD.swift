@@ -11,13 +11,13 @@ struct LevelDisplay: Equatable {
     init(_ kind: Kind, name: String, value: Float?, muted: Bool = false) {
         self.kind = kind
         self.name = name
-        self.value = value.flatMap { $0.isFinite ? Dial.clamp($0) : nil }
+        self.value = value.flatMap { $0.isFinite ? max(kind == .brightness ? -0.90 : 0, min(1, $0)) : nil }
         self.muted = kind == .volume && muted
     }
 
     var glyph: String {
         guard let value else { return "exclamationmark.triangle" }
-        if kind == .brightness { return "sun.max.fill" }
+        if kind == .brightness { return value < 0 ? "moon.fill" : "sun.max.fill" }
         if muted || value == 0 { return "speaker.slash.fill" }
         if value < 1 / 3 { return "speaker.wave.1.fill" }
         return value < 2 / 3 ? "speaker.wave.2.fill" : "speaker.wave.3.fill"
@@ -30,7 +30,7 @@ struct LevelDisplay: Equatable {
 
     // Fractional segments still show a change for Shift-Option adjustments.
     func fill(_ segment: Int) -> CGFloat {
-        muted ? 0 : CGFloat(Dial.clamp((value ?? 0) * 16 - Float(segment)))
+        muted ? 0 : CGFloat(Dial.clamp(abs(value ?? 0) * 16 - Float(segment)))
     }
 
     static let size = CGSize(width: 200, height: 190)

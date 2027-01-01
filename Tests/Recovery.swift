@@ -230,6 +230,16 @@ struct RecoveryTests {
         try await eventually("fine keys move at least one hardware unit") {
             confirmed == 0.6 && confirmedLight == 0.4
         }
+        small.setLight(-1.5) { confirmedLight = $0 }
+        try await eventually("Extra Dim sends only zero to DDC") {
+            let last = await wire.writes.last
+            return last == 0 && confirmedLight == -0.90
+        }
+        small.adjust(0.1) { confirmedLight = $0 }
+        try await eventually("keys preserve software offset") { abs((confirmedLight ?? 0) + 0.8) < 0.001 }
+        await wire.external(.brightness, 5)
+        small.adjust(0.1) { confirmedLight = $0 }
+        try await eventually("external brightness releases shade") { confirmedLight == 0.6 }
         small.retire()
         print("Recovery tests passed")
     }

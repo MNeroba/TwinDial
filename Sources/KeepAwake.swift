@@ -1,18 +1,53 @@
 import AppKit
 import IOKit.pwr_mgt
 import SwiftUI
+import IOKit.ps
 
-enum AwakeInterval: Int, CaseIterable {
+enum AwakeMode: String, Codable, CaseIterable {
+    case display = "Mac + displays"
+    case system = "Mac only"
+}
+
+enum SessionLimit: Equatable {
+    case none, power, process(Int32, String), downloads(URL)
+
+    var title: String {
+        switch self {
+        case .none: return ""
+        case .power: return L("On AC power")
+        case .process(_, let name): return name
+        case .downloads: return L("Downloads")
+        }
+    }
+
+    static var pluggedIn: Bool {
+        guard let state = IOPSCopyPowerSourcesInfo()?.takeRetainedValue(),
+              let source = IOPSGetProvidingPowerSourceType(state)?.takeUnretainedValue() else { return false }
+        return source as String == "AC Power"
+    }
+
+    func valid() -> Bool {
+        switch self {
+        case .none: return true
+        case .power: return Self.pluggedIn
+        case .process(let pid, _): return pid > 0 && (kill(pid, 0) == 0 || errno == EPERM)
+        case .downloads(let url):
+            let files = try? FileManager.default.contentsOfDirectory(at: url, includingPropertiesForKeys: nil)
+            return files?.contains { ["download", "crdownload", "part"].contains($0.pathExtension.lowercased()) } == true
+        }
+    }
+}
+
+enum AwakeInterval: Int, CaseIterable, Codable {
     case indefinitely = 0, five = 5, ten = 10, fifteen = 15, thirty = 30
-    case hour = 60, twoHours = 120, fiveHours = 300
+    case hour = 60, twoHours = 120, fiveHours = 300, eightHours = 480
 
     var seconds: TimeInterval { TimeInterval(rawValue * 60) }
     var title: String {
         switch self {
-        case .indefinitely: "Indefinitely"
-        case .hour: "1 hour"
-        case .twoHours, .fiveHours: "\(rawValue / 60) hours"
-        default: "\(rawValue) minutes"
+        case .indefinitely: L("Indefinitely")
+        case .hour, .twoHours, .fiveHours, .eightHours: "\(rawValue / 60) " + L("hr")
+        default: "\(rawValue) " + L("min")
         }
     }
 }
@@ -21,23 +56,33 @@ struct PowerRequest {
     let acquire: (TimeInterval) -> IOPMAssertionID?
     let release: (IOPMAssertionID) -> Bool
 
-    @MainActor static let system = PowerRequest(acquire: { seconds in
+    @MainActor static func live(_ mode: AwakeMode) -> PowerRequest {
+        PowerRequest(acquire: { seconds in
         var id = IOPMAssertionID(0)
         // The default timeout action turns the assertion off even if the UI is suspended.
         // We still own the ID and release it explicitly when the session ends.
         let result = IOPMAssertionCreateWithDescription(
-            kIOPMAssertionTypePreventUserIdleDisplaySleep as CFString,
+            (mode == .system ? kIOPMAssertionTypePreventUserIdleSystemSleep : kIOPMAssertionTypePreventUserIdleDisplaySleep) as CFString,
             "TwinDial Keep Awake" as CFString, nil, nil, nil, seconds, nil, &id
         )
         return result == kIOReturnSuccess ? id : nil
     }, release: { IOPMAssertionRelease($0) == kIOReturnSuccess })
+    }
 }
 
 @MainActor
 final class KeepAwake: NSObject, ObservableObject {
     @Published private(set) var interval: AwakeInterval?
     @Published private(set) var error: String?
-    private let power: PowerRequest
+    @Published var preference: AwakeMode = .display
+    @Published private(set) var mode: AwakeMode = .display
+    @Published private(set) var limit: SessionLimit = .none
+    @Published private(set) var locked = false
+    var allowLocked = false
+    var sessionID = UUID()
+    private var monitor: Task<Void, Never>?
+    private let driver: PowerRequest?
+    private var power: PowerRequest { driver ?? .live(mode) }
     private let lockCenter: DistributedNotificationCenter
     private var assertion: IOPMAssertionID?
     private var pendingRelease: IOPMAssertionID?
@@ -47,10 +92,10 @@ final class KeepAwake: NSObject, ObservableObject {
 
     private let secondsFor: (AwakeInterval) -> TimeInterval
 
-    init(power: PowerRequest = .system, lockCenter: DistributedNotificationCenter = .default(),
+    init(power: PowerRequest? = nil, lockCenter: DistributedNotificationCenter = .default(),
          secondsFor: @escaping (AwakeInterval) -> TimeInterval = { $0.seconds }) {
         self.secondsFor = secondsFor
-        self.power = power
+        self.driver = power
         self.lockCenter = lockCenter
         super.init()
         NotificationCenter.default.addObserver(self, selector: #selector(stop),
@@ -60,21 +105,33 @@ final class KeepAwake: NSObject, ObservableObject {
         // A keyboard lock can leave the Mac awake. Receive loginwindow events even
         // when the menu bar app is inactive. Unlock covers a missed lock or failed release.
         for name in ["com.apple.screenIsLocked", "com.apple.screenIsUnlocked"] {
-            lockCenter.addObserver(self, selector: #selector(stop), name: Notification.Name(name),
+            lockCenter.addObserver(self, selector: #selector(screenChanged(_:)), name: Notification.Name(name),
                                    object: nil, suspensionBehavior: .deliverImmediately)
         }
     }
 
     deinit { lockCenter.removeObserver(self) }
 
+    @objc private func screenChanged(_ event: Notification) {
+        locked = event.name.rawValue == "com.apple.screenIsLocked"
+        if mode != .system || !allowLocked { stop() }
+    }
+
     func toggle() {
         if active { stop() } else { start() }
     }
 
-    func start(_ duration: AwakeInterval = .indefinitely) {
+    func start(_ duration: AwakeInterval = .indefinitely, mode requested: AwakeMode? = nil,
+               limit condition: SessionLimit = .none, until: Date? = nil) {
+        let next = requested ?? preference
+        guard !locked || (next == .system && allowLocked) else { return }
+        guard condition.valid() else {
+            error = L("No matching process, download or AC power.")
+            return
+        }
         guard releasePending() else { return }
-        let timeout = secondsFor(duration)
-        guard let id = power.acquire(timeout) else {
+        let timeout = until.map { max(1, $0.timeIntervalSinceNow) } ?? secondsFor(duration)
+        guard let id = (driver ?? .live(next)).acquire(timeout) else {
             error = "macOS could not start Keep Awake."
             return
         }
@@ -89,8 +146,22 @@ final class KeepAwake: NSObject, ObservableObject {
         deadline = nil
         error = nil
         assertion = id
+        mode = next
+        limit = condition
+        sessionID = UUID()
         interval = duration
-        guard duration != .indefinitely else { return }
+        monitor?.cancel()
+        if condition != .none {
+            monitor = Task { [weak self] in
+                while !Task.isCancelled {
+                    do { try await Task.sleep(for: .seconds(3)) } catch { return }
+                    let valid = await Task.detached { condition.valid() }.value
+                    guard !Task.isCancelled else { return }
+                    if !valid { self?.stop(); return }
+                }
+            }
+        }
+        guard timeout > 0 else { return }
         let end = ContinuousClock.now.advanced(by: .seconds(timeout))
         deadline = end
         expiry = Task { [weak self] in
@@ -121,12 +192,21 @@ final class KeepAwake: NSObject, ObservableObject {
         expiry = nil
         deadline = nil
         assertion = nil
+        monitor?.cancel()
+        monitor = nil
+        limit = .none
         interval = nil
         error = nil
     }
 
+    var endDate: Date? {
+        guard let deadline else { return nil }
+        let t = ContinuousClock.now.duration(to: deadline).components
+        return Date().addingTimeInterval(Double(t.seconds) + Double(t.attoseconds) / 1e18)
+    }
+    var timed: Bool { deadline != nil }
     var remaining: String {
-        guard let deadline else { return "Indefinitely" }
+        guard let deadline else { return L("Indefinitely") }
         let time = ContinuousClock.now.duration(to: deadline).components
         let seconds = max(0, Int(time.seconds) + (time.attoseconds > 0 ? 1 : 0))
         return String(format: "%d:%02d:%02d", seconds / 3600, seconds / 60 % 60, seconds % 60)
@@ -135,40 +215,77 @@ final class KeepAwake: NSObject, ObservableObject {
 
 struct AwakeRow: View {
     @ObservedObject var awake: KeepAwake
+    @State private var date = Date().addingTimeInterval(3600)
+    @State private var showTime = false
+    @State private var pid = ""
+    @State private var showPID = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 5) {
-            HStack(spacing: 8) {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
                 Button(action: awake.toggle) {
-                    Label("Keep Awake", systemImage: awake.active ? "cup.and.saucer.fill" : "cup.and.saucer")
+                    Label(L("Keep Awake"), systemImage: awake.active ? "cup.and.saucer.fill" : "cup.and.saucer")
                         .foregroundStyle(awake.active ? Color.orange : Color.primary)
-                }
-                .buttonStyle(.plain)
-                .help(awake.active ? "Stop keeping the Mac awake" : "Keep the Mac and displays awake indefinitely")
+                }.buttonStyle(.plain)
                 Spacer()
                 Menu {
                     ForEach(AwakeInterval.allCases, id: \.rawValue) { duration in
                         Button(duration.title) { awake.start(duration) }
                     }
-                    if awake.active {
-                        Divider()
-                        Button("Stop", action: awake.stop)
+                    Divider()
+                    Button(L("Until time…")) { date = Date().addingTimeInterval(3600); showTime = true }
+                    Menu(L("Until app quits")) {
+                        ForEach(NSWorkspace.shared.runningApplications.filter { $0.activationPolicy == .regular },
+                                id: \.processIdentifier) { app in
+                            let name = app.localizedName ?? String(app.processIdentifier)
+                            Button(name) { awake.start(limit: .process(app.processIdentifier, name)) }
+                        }
                     }
+                    Button(L("Until process exits…")) { pid = ""; showPID = true }
+                    Button(L("On AC power")) { awake.start(limit: .power) }
+                    Button(L("While downloading")) {
+                        awake.start(limit: .downloads(URL.downloadsDirectory))
+                    }
+                    if awake.active { Divider(); Button(L("Stop"), action: awake.stop) }
                 } label: {
-                    if let interval = awake.interval, interval != .indefinitely {
+                    if awake.timed {
                         TimelineView(.periodic(from: .now, by: 1)) { _ in
                             Text(awake.remaining).monospacedDigit()
                         }
                     } else {
-                        Text(awake.active ? "Indefinitely" : "Timer")
+                        Text(awake.active ? (awake.limit == .none ? L("Indefinitely") : awake.limit.title) : L("Timer"))
+                            .lineLimit(1)
                     }
-                }
-                .fixedSize()
-                Toggle("Keep Awake", isOn: Binding(get: { awake.active }, set: { enabled in
+                }.frame(maxWidth: 160)
+                Toggle(L("Keep Awake"), isOn: Binding(get: { awake.active }, set: { enabled in
                     if enabled != awake.active { awake.toggle() }
                 })).toggleStyle(.switch).labelsHidden().controlSize(.small)
             }
+            Picker(L("Mode"), selection: Binding(get: { awake.active ? awake.mode : awake.preference }, set: { mode in
+                awake.preference = mode
+                if awake.active {
+                    let end = awake.endDate
+                    awake.start(awake.interval ?? .indefinitely, mode: mode, limit: awake.limit, until: end)
+                }
+            })) {
+                ForEach(AwakeMode.allCases, id: \.self) { Text(L($0.rawValue)).tag($0) }
+            }.pickerStyle(.segmented).labelsHidden().controlSize(.small)
             if let error = awake.error { Text(error).font(.caption).foregroundStyle(.orange) }
+        }
+        .popover(isPresented: $showTime) {
+            HStack {
+                DatePicker(L("Until"), selection: $date, in: Date()...)
+                Button(L("Start")) { showTime = false; awake.start(until: date) }.disabled(date <= Date())
+            }.padding()
+        }
+        .popover(isPresented: $showPID) {
+            HStack {
+                TextField("PID", text: $pid).frame(width: 92)
+                Button(L("Start")) {
+                    showPID = false
+                    if let id = Int32(pid) { awake.start(limit: .process(id, "PID " + pid)) }
+                }.disabled((Int32(pid) ?? 0) <= 0)
+            }.padding()
         }
     }
 }

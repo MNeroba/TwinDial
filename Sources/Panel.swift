@@ -49,6 +49,22 @@ final class Panel: ObservableObject, Identifiable {
         }
     }
 
+    var extended = true
+    var floor: Float { extended && (route == .ddc || route == .hdr) ? -0.90 : 0 }
+    private func bounded(_ value: Float, for level: Level) -> Float {
+        level === light && value.isFinite ? max(floor, min(value, 1)) : Dial.clamp(value)
+    }
+
+    // Only keep the software component when the display is still at its minimum.
+    private func measured(_ physical: Float, after logical: Float) -> Float {
+        physical <= 0.001 && logical < 0 ? max(floor, logical) : physical
+    }
+
+    private func shade() {
+        if brightness < 0 { dim(1 + brightness / 0.90) }
+        else { hideOverlay() }
+    }
+
     private let light = Level(.brightness)
     private let sound = Level(.volume)
     private var savedVolume: Float?
@@ -198,16 +214,17 @@ final class Panel: ObservableObject, Identifiable {
             if lightStart == light.revision {
                 if useNative, let level {
                     route = .hdr
-                    brightness = level
-                    hideOverlay()
+                    brightness = measured(level, after: light.confirmed)
+                    shade()
                 } else if let hardware {
                     route = .ddc
-                    brightness = hardware.0
+                    brightness = measured(hardware.0, after: light.confirmed)
                     light.maximum = hardware.1
-                    hideOverlay()
+                    shade()
                 } else {
                     route = .dim
-                    if previous != .dim && overlay == nil { brightness = 1 }
+                    if brightness < 0 { brightness = 1 + brightness / 0.90 }
+                    else if previous != .dim && overlay == nil { brightness = 1 }
                     dim(brightness)
                     missing.append(light)
                 }
@@ -257,8 +274,8 @@ final class Panel: ObservableObject, Identifiable {
         if case .absolute(let value) = change {
             if level === light && route == .probing { return }
             level.changes.removeAll()
-            publish(Dial.clamp(value), for: level)
-            feedback?(Dial.clamp(value))
+            publish(bounded(value, for: level), for: level)
+            feedback?(bounded(value, for: level))
         }
         level.changes.append(change)
         level.feedback = feedback
@@ -275,11 +292,11 @@ final class Panel: ObservableObject, Identifiable {
         var value = level.confirmed
         for change in level.changes {
             switch change {
-            case .absolute(let position): value = Dial.clamp(position)
+            case .absolute(let position): value = bounded(position, for: level)
             case .step(let delta):
                 let minimum: Float = hardware ? 1 / Float(level.maximum) : 0
                 let step = max(abs(delta), minimum)
-                if delta != 0 { value = Dial.clamp(value + (delta < 0 ? -step : step)) }
+                if delta != 0 { value = bounded(value + (delta < 0 ? -step : step), for: level) }
             case .mute:
                 if value > 0 { savedVolume = value; value = 0 }
                 else { value = savedVolume ?? 0.15 }
@@ -329,7 +346,7 @@ final class Panel: ObservableObject, Identifiable {
             }
             guard token == generation, !Task.isCancelled else { return }
             if let live, live.0.isFinite, (0...1).contains(live.0) {
-                level.confirmed = live.0
+                level.confirmed = level === light ? measured(live.0, after: level.confirmed) : live.0
                 level.maximum = live.1
             } else if !level.hasAbsoluteTarget {
                 fail(level, native: useNative)
@@ -339,9 +356,10 @@ final class Panel: ObservableObject, Identifiable {
 
         while token == generation && !Task.isCancelled && !level.changes.isEmpty {
             let fromKey = !level.hasAbsoluteTarget
-            let requested = target(for: level, hardware: !useNative)
-            if fromKey { level.feedback?(requested) }
-            publish(requested, for: level)
+            let logical = target(for: level, hardware: !useNative)
+            let requested = max(0, logical)
+            if fromKey { level.feedback?(logical) }
+            publish(logical, for: level)
             let actual: Float?
             if useNative {
                 let tolerance = min(0.035, max(0.005, abs(requested - level.confirmed) / 2))
@@ -362,15 +380,16 @@ final class Panel: ObservableObject, Identifiable {
                 fail(level, native: useNative)
                 return
             }
-            level.confirmed = actual
+            level.confirmed = level === light ? measured(actual, after: logical) : actual
             if level.changes.isEmpty {
-                publish(actual, for: level)
+                publish(level.confirmed, for: level)
+                if level === light { shade() }
                 let tolerance = useNative ? 0.035 : max(0.035, 0.5 / Float(level.maximum))
                 if abs(actual - requested) > tolerance {
                     if level === light { brightnessError = "Display returned a different brightness." }
                     else { volumeError = "Display returned a different volume." }
                 }
-                level.feedback?(actual)
+                level.feedback?(level.confirmed)
                 level.feedback = nil
             }
         }
@@ -397,6 +416,7 @@ final class Panel: ObservableObject, Identifiable {
         level.feedback = nil
         if level === light {
             brightness = light.confirmed
+            shade()
             brightnessError = "Brightness unconfirmed. Last known level shown."
         } else {
             volume = nil

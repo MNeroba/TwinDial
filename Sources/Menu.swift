@@ -5,6 +5,7 @@ private struct LevelRow: View {
     let icon: String
     let color: Color
     @Binding var level: Float
+    var lower: Float = 0
     var mute: (() -> Void)? = nil
     var muted: Bool? = nil
     private var muteLabel: String {
@@ -22,12 +23,12 @@ private struct LevelRow: View {
                     .accessibilityLabel(muteLabel)
                     .help(muteLabel)
             } else { glyph.accessibilityHidden(true) }
-            Slider(value: $level, in: 0...1)
+            Slider(value: $level, in: lower...1)
                 .tint(color).accessibilityLabel(title)
                 .accessibilityValue(level.formatted(.percent.precision(.fractionLength(0))))
             Text(level.formatted(.percent.precision(.fractionLength(0))))
                 .font(.system(.callout, design: .rounded, weight: .medium))
-                .monospacedDigit().frame(width: 43, alignment: .trailing)
+                .monospacedDigit().frame(width: 52, alignment: .trailing)
                 .accessibilityHidden(true)
         }
     }
@@ -58,10 +59,10 @@ private struct BrightnessRow: View {
                 ProgressView().progressViewStyle(.linear).frame(height: 24)
                     .accessibilityLabel("Checking brightness")
             } else {
-                LevelRow(title: "Brightness, " + panel.name, icon: "sun.max.fill", color: .orange,
+                LevelRow(title: "Brightness, " + panel.name, icon: panel.brightness < 0 ? "moon.fill" : "sun.max.fill", color: panel.brightness < 0 ? .indigo : .orange,
                          level: Binding(get: { panel.brightness }, set: {
                              panel.setLight($0, feedback: hud.begin(.brightness, name: panel.name, display: panel.id))
-                         }))
+                         }), lower: panel.floor)
             }
             if !panel.brightnessError.isEmpty {
                 Text(panel.brightnessError).font(.caption).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
