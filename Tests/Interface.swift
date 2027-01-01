@@ -75,7 +75,6 @@ struct InterfaceTests {
         precondition(movie.changesAwake && movie.awake == .display && movie.input.isEmpty && movie.output.isEmpty)
         for code in ["ru", "en", "lv"] {
             desk.language = code
-            desk.data.preferences.compact = false
             desk.data.preferences.collapsed = []
             for section in 0...9 {
                 desk.section = section
@@ -85,6 +84,21 @@ struct InterfaceTests {
                     capture(Preferences(desk: desk, controls: controls, audio: controls.audio), name: "tab" + String(section))
                 }
             }
+            let expanded = MicrophoneRow(details: .constant(true), desk: desk)
+            let collapsed = MicrophoneRow(details: .constant(false), desk: desk)
+            for muted in [false, true] {
+                desk.micMuted = muted
+                precondition(expanded.showsGain && !expanded.showsHeaderMute)
+                precondition(!collapsed.showsGain && collapsed.showsHeaderMute)
+                _ = size(VStack { expanded }.frame(width: 336).environmentObject(desk))
+            }
+            desk.gain = nil
+            precondition(!expanded.showsGain && expanded.showsHeaderMute)
+            desk.micMuted = nil
+            precondition(!expanded.showsHeaderMute && !collapsed.showsHeaderMute)
+            desk.gain = 0.3
+            precondition(expanded.showsGain && !expanded.showsHeaderMute)
+            desk.micMuted = false
             let chooser = ScenarioPicker(desk: desk, controls: controls, audio: controls.audio)
             _ = size(chooser)
             if code == "ru" { capture(chooser, name: "scenarios") }
@@ -96,17 +110,14 @@ struct InterfaceTests {
             func measure() -> CGSize {
                 size(Popover(awake: awake, controls: controls, desk: desk, audio: controls.audio))
             }
-            desk.data.preferences.compact = false
             desk.data.preferences.collapsed = []
             let regular = measure()
-            desk.data.preferences.compact = true
-            let compact = measure()
             desk.data.preferences.collapsed = Set(desk.data.preferences.order)
             let folded = measure()
-            precondition(regular.width == 390 && compact.height < regular.height && folded.height < compact.height)
-            print("Interface \(code): regular \(regular), compact \(compact), collapsed \(folded)")
+            precondition(regular.width == 390 && folded.height < regular.height)
+            print("Interface \(code): regular \(regular), collapsed \(folded)")
         }
-        print("Interface checks passed")
+        print("Interface and microphone control placement checks passed")
         controls.panels = []
         var work = DeskProfile(name: "Work")
         work.awake = .system

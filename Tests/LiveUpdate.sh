@@ -9,6 +9,7 @@ mkdir -p "$HOME" "$TEST_APPS" "$work/staged"
 baseline=${2:-0.5.0}
 case "$baseline" in
     0.5.0) digest=735affa3648741a523985f21c6c26cf0d035e1976b722220352618a37ced2ba8 ;;
+    0.7.1) digest=ee3d3f1b0dee8b5d99fd601e91e67158f51cc9ef8925a5caaf6c4431c3c33813 ;;
     0.7.0) digest=17d61b8ce26c68567093c361f8612d122f433ff52d48c351f40f5269200ecb4d ;;
     0.6.4) digest=b82d9bc3cbd8cc3cd0698220c0bc677f00c5aea87387ab0ead3ebb6554350f2b ;;
     0.6.3) digest=a45a64ca0c1e5c0a28b7250179ba4720772c6ee19277f370e6992d55fa783616 ;;
@@ -28,7 +29,7 @@ codesign --verify --deep --strict "$app"
 cp "$app/Contents/Info.plist" "$work/Info.plist"
 plutil -replace CFBundleIdentifier -string "lv.mneroba.LiveUpdate.$(uuidgen)" "$work/Info.plist"
 updater=Sources/Updater.swift
-if [[ "$baseline" == 0.6.1 || "$baseline" == 0.6.2 || "$baseline" == 0.6.3 || "$baseline" == 0.6.4 || "$baseline" == 0.7.0 ]]; then
+if [[ "$baseline" == 0.6.1 || "$baseline" == 0.6.2 || "$baseline" == 0.6.3 || "$baseline" == 0.6.4 || "$baseline" == 0.7.0 || "$baseline" == 0.7.1 ]]; then
     # Use the local source only while byte-identical to the released updater.
     source_digest=5f4b79e56bfd41ba568cc8939f5cd4924fa1149e881169abd5c22b204a6cf677
     if [[ "$(shasum -a 256 "$updater" | cut -d ' ' -f1)" != "$source_digest" ]]; then

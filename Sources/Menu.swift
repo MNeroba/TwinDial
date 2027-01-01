@@ -112,7 +112,9 @@ private struct LevelRow: View {
     var lower: Float = 0
     var mute: (() -> Void)? = nil
     var muted: Bool? = nil
+    var microphone = false
     private var muteLabel: String {
+        if microphone { return muted == true ? L("Unmute microphone") : L("Mute microphone") }
         if let muted { return muted ? L("Unmute") : L("Mute") }
         return level == 0 ? L("Restore volume") : L("Mute")
     }
@@ -120,7 +122,7 @@ private struct LevelRow: View {
     var body: some View {
         HStack(spacing: 10) {
             let glyph = Image(systemName: icon).font(.system(size: 14, weight: .medium))
-                .foregroundStyle(color).frame(width: 22, height: 24)
+                .foregroundStyle(microphone && muted == true ? Color.orange : color).frame(width: 22, height: 24)
             if let mute {
                 Button(action: mute) { glyph.contentShape(Rectangle()) }
                     .buttonStyle(.plain)
@@ -156,13 +158,11 @@ private struct BrightnessRow: View {
                 Image(systemName: "display").foregroundStyle(.secondary).frame(width: 22)
                 Text(panel.name).font(.callout.weight(.medium)).lineLimit(1).help(panel.name)
                 Spacer(minLength: 4)
-                if !desk.data.preferences.compact {
-                    Text((panel.hdr && panel.route != .hdr ? "HDR · " : "") + L(panel.route.rawValue))
-                        .font(.system(size: 10, weight: .semibold)).lineLimit(1).fixedSize()
-                        .foregroundStyle(badge)
-                        .padding(.horizontal, 8).padding(.vertical, 4)
-                        .background((panel.hdr ? Color.indigo : Color.secondary).opacity(0.12), in: Capsule())
-                }
+                Text((panel.hdr && panel.route != .hdr ? "HDR · " : "") + L(panel.route.rawValue))
+                    .font(.system(size: 10, weight: .semibold)).lineLimit(1).fixedSize()
+                    .foregroundStyle(badge)
+                    .padding(.horizontal, 8).padding(.vertical, 4)
+                    .background((panel.hdr ? Color.indigo : Color.secondary).opacity(0.12), in: Capsule())
                 Menu {
                     Toggle(L("Extra Dim"), isOn: desk.extensionBinding(panel)).disabled(panel.route == .dim)
                     Button(L("Reset to 50%")) { desk.touchLight(panel); panel.setLight(0.5) }
@@ -370,40 +370,36 @@ private struct SoundCard: View {
                     }
                 }
                 .frame(minHeight: 24)
-                if desk.data.showBattery && !desk.battery.isEmpty && (!desk.data.preferences.compact || charge <= desk.data.preferences.lowCharge) {
+                if desk.data.showBattery && !desk.battery.isEmpty {
                     Label(desk.battery, systemImage: powerIcon).font(.caption)
                         .foregroundStyle(charge <= 10 ? Color.red : (charge <= 20 ? Color.orange : Color.secondary))
                 }
                 if desk.data.showMic {
                     MicrophoneRow(details: $details, desk: desk)
-                    if details && desk.input != nil {
-                        if let mic = desk.input, desk.gain != nil {
-                            LevelRow(title: L("Input gain"), icon: "mic", color: .teal,
-                                     level: Binding(get: { desk.gain ?? 0 }, set: { desk.setGain($0, for: mic) }))
-                        }
-                        MeterRow(meter: desk.meter)
-                    }
                 }
             }
             if let error = audio.error {
                 Text(error).font(.caption).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
             }
         }
-        .controlCard(compact: desk.data.preferences.compact)
+        .controlCard()
     }
 }
 
 private extension View {
-    func controlCard(compact: Bool) -> some View {
-        padding(compact ? 7 : 12)
+    func controlCard() -> some View {
+        padding(12)
             .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 15))
             .overlay(RoundedRectangle(cornerRadius: 15).strokeBorder(.primary.opacity(0.08)))
     }
 }
 
-private struct MicrophoneRow: View {
+struct MicrophoneRow: View {
     @Binding var details: Bool
     @ObservedObject var desk: Workspace
+
+    var showsGain: Bool { details && desk.input != nil && desk.gain != nil }
+    var showsHeaderMute: Bool { !showsGain && desk.input != nil && desk.micMuted != nil }
 
     var body: some View {
         Divider()
@@ -412,7 +408,7 @@ private struct MicrophoneRow: View {
                 Image(systemName: details ? "chevron.down" : "chevron.right").font(.caption).frame(width: 15, height: 20)
             }.buttonStyle(.plain).help(L("Input gain") + " · " + L("Input meter"))
             Text(L("Microphone")).font(.headline).fixedSize()
-            if let mic = desk.input, let muted = desk.micMuted {
+            if showsHeaderMute, let mic = desk.input, let muted = desk.micMuted {
                 let action = muted ? L("Unmute microphone") : L("Mute microphone")
                 Button { desk.setMic(mic, !muted) } label: {
                     Image(systemName: muted ? "mic.slash.fill" : "mic.fill")
@@ -427,6 +423,17 @@ private struct MicrophoneRow: View {
             AudioDeviceMenu(direction: .input, devices: desk.inputs, current: desk.input) { mic in
                 desk.selectMic(mic)
             }
+        }
+        if details, let mic = desk.input {
+            if showsGain {
+                let muted = desk.micMuted
+                LevelRow(title: L("Input gain"), icon: muted == true ? "mic.slash.fill" : "mic",
+                         color: .teal, level: Binding(get: { desk.gain ?? 0 }, set: { desk.setGain($0, for: mic) }),
+                         mute: muted == nil ? nil : {
+                             if let muted { desk.setMic(mic, !muted) }
+                         }, muted: muted, microphone: true)
+            }
+            MeterRow(meter: desk.meter)
         }
     }
 }
@@ -492,17 +499,12 @@ struct Popover: View {
 
     var body: some View {
         let options = desk.data.preferences
-        VStack(alignment: .leading, spacing: options.compact ? 6 : 11) {
+        VStack(alignment: .leading, spacing: 11) {
             HStack(spacing: 9) {
-                if !options.compact {
                 Image(nsImage: NSApplication.shared.applicationIconImage)
                     .resizable().frame(width: 27, height: 27).accessibilityHidden(true)
-                }
                 Text("TwinDial").font(.system(size: 16, weight: .bold, design: .rounded))
                 Spacer()
-                Button { desk.data.preferences.compact.toggle() } label: {
-                    Image(systemName: options.compact ? "arrow.up.left.and.arrow.down.right" : "arrow.down.right.and.arrow.up.left")
-                }.buttonStyle(.borderless).help(L("Compact mode"))
                 Button { desk.pinned.toggle() } label: {
                     Image(systemName: desk.pinned ? "pin.fill" : "pin")
                 }.buttonStyle(.borderless).help(desk.pinned ? L("Unpin panel") : L("Pin panel"))
@@ -537,7 +539,7 @@ struct Popover: View {
         .id(desk.language)
         .environmentObject(controls.hud)
         .environmentObject(desk)
-        .padding(options.compact ? 9 : 15).frame(width: 390)
+        .padding(15).frame(width: 390)
         .onChange(of: audio.current?.id) { controls.hud.dismiss() }
         .background(LinearGradient(colors: [.indigo.opacity(0.10), .clear, .teal.opacity(0.045)],
                                    startPoint: .topLeading, endPoint: .bottomTrailing))
@@ -578,7 +580,7 @@ struct Popover: View {
                     }
                 }
             }
-            .controlCard(compact: desk.data.preferences.compact)
+            .controlCard()
         }
     }
 
@@ -603,7 +605,7 @@ struct Popover: View {
                     AwakeRow(awake: awake)
                 }
             }
-            .padding(desk.data.preferences.compact ? 7 : 11)
+            .padding(11)
             .background((awake.active ? Color.orange : Color.secondary).opacity(awake.active ? 0.13 : 0.07),
                         in: RoundedRectangle(cornerRadius: 12))
         }

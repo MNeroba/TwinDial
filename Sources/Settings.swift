@@ -102,7 +102,6 @@ struct Preferences: View {
                 }
             }
             Section(L("Menu bar")) {
-                Toggle(L("Compact mode"), isOn: $desk.data.preferences.compact)
                 Toggle(L("Scroll to adjust"), isOn: Binding(get: { desk.data.preferences.wheel != false },
                       set: { desk.data.preferences.wheel = $0 }))
                 DisclosureGroup(L("Visible controls")) {

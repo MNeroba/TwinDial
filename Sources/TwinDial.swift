@@ -241,7 +241,6 @@ final class MenuBarController: NSObject, NSApplicationDelegate, NSPopoverDelegat
         switch sender.tag {
         case 1: awake.toggle()
         case 2: desk.toggleMic()
-        case 3: desk.data.preferences.compact.toggle()
         case 4: showPreferences()
         case 5: NSApp.terminate(nil)
         case 6: desk.pause(desk.pausedUntil == nil ? 60 : 0)
@@ -277,7 +276,6 @@ final class MenuBarController: NSObject, NSApplicationDelegate, NSPopoverDelegat
             add(desk.pausedUntil == nil ? L("Pause") + " · " + L("Automation") + " 1 " + L("hr") :
                 L("Resume") + " · " + L("Automation"), "bolt", 6)
         }
-        add(L("Compact mode"), "rectangle.compress.vertical", 3, checked: desk.data.preferences.compact)
         add(L("Settings"), "gearshape", 4)
         add(L("Quit"), "power", 5)
         menu.popUp(positioning: nil, at: NSPoint(x: 0, y: button.bounds.height), in: button)

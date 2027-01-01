@@ -12,8 +12,8 @@
 </p>
 
 <p align="center">
-  <strong><a href="https://github.com/MNeroba/TwinDial/releases/download/v0.7.1/TwinDial-0.7.1-macos-arm64.dmg">Download TwinDial 0.7.1 · DMG</a></strong> ·
-  <a href="https://github.com/MNeroba/TwinDial/releases/tag/v0.7.1">Release notes &amp; checksum</a> ·
+  <strong><a href="https://github.com/MNeroba/TwinDial/releases/download/v0.7.2/TwinDial-0.7.2-macos-arm64.dmg">Download TwinDial 0.7.2 · DMG</a></strong> ·
+  <a href="https://github.com/MNeroba/TwinDial/releases/tag/v0.7.2">Release notes &amp; checksum</a> ·
   <a href="#profiles">Profiles</a> ·
   <a href="#automation">Automation</a> ·
   <a href="#install">Install</a> ·
@@ -23,7 +23,11 @@
 
 **TwinDial** controls external monitor brightness, sound, microphone input and sleep from the macOS menu bar. Save your setup as a profile, then switch with a click, a keyboard shortcut or an automation rule.
 
-### New in 0.7.1
+### New in 0.7.2
+
+The menu panel now uses one layout. Pin, Settings and Refresh remain in the header. Fold individual sections to save space. Expand **Microphone** to move its mute button to the input slider. The button stays in the heading when no slider is visible.
+
+### Upgrading from 0.7.0 or earlier
 
 TwinDial no longer scans for nearby devices or dims displays based on Bluetooth signal strength. On upgrade, TwinDial removes old proximity settings from the active workspace and its recovery copy. Your profiles, automation rules, audio preferences and update choices remain in place. Older JSON exports still import.
 
@@ -33,7 +37,7 @@ The **Headphones** scenario uses audio connection events from macOS. AirPods bat
 
 | Section | Frequent actions | More options |
 | --- | --- | --- |
-| General | Login, language, compact mode, scrolling | Visible controls, Appearance, Updates |
+| General | Login, language, scrolling | Visible controls, Appearance, Updates |
 | Sound & Displays | Link brightness, Extra Dim, remember volume, headphone limits | Audio devices, microphone, output priority |
 | Keep Awake | Countdown, notifications, low battery protection | Activity detection, network interface, download folders |
 | Profiles | Save, apply and edit a setup | Shortcuts, favorites, per-device changes |
@@ -43,7 +47,7 @@ Use **More** at the bottom of the sidebar for Diagnostics and settings import/ex
 
 ![Profiles with brightness, volume and Keep Awake settings](Assets/Readme/v0.7.0/profiles.png)
 
-[General](Assets/Readme/v0.7.0/general.png) · [Sound & Displays](Assets/Readme/v0.7.0/devices.png) · [Keep Awake](Assets/Readme/v0.7.0/awake.png)
+[Sound & Displays](Assets/Readme/v0.7.0/devices.png) · [Keep Awake](Assets/Readme/v0.7.0/awake.png)
 
 *SwiftUI views captured in 0.7.0 on macOS in Russian with sample devices and profiles.*
 
@@ -51,7 +55,7 @@ Use **More** at the bottom of the sidebar for Diagnostics and settings import/ex
 
 Requires **macOS 14 or later** on **Apple silicon**. Quit other apps that intercept display keys before launching TwinDial.
 
-1. [Download the Apple silicon DMG](https://github.com/MNeroba/TwinDial/releases/download/v0.7.1/TwinDial-0.7.1-macos-arm64.dmg) and quit any running copy of TwinDial.
+1. [Download the Apple silicon DMG](https://github.com/MNeroba/TwinDial/releases/download/v0.7.2/TwinDial-0.7.2-macos-arm64.dmg) and quit any running copy of TwinDial.
 2. Open the disk image and drag **TwinDial** onto **Applications**. Replace any previous copy, eject the disk image and launch TwinDial from Applications.
 3. For media keys, allow TwinDial in **System Settings → Privacy & Security → Accessibility**. After an update, you may need to remove the old entry and add the app again. Sliders work without this permission.
 
@@ -61,10 +65,10 @@ Requires **macOS 14 or later** on **Apple silicon**. Quit other apps that interc
 <details>
 <summary>Verify the downloaded DMG</summary>
 
-Download the [SHA-256 file](https://github.com/MNeroba/TwinDial/releases/download/v0.7.1/TwinDial-0.7.1-macos-arm64.dmg.sha256) into the same folder as the disk image. In that folder, run
+Download the [SHA-256 file](https://github.com/MNeroba/TwinDial/releases/download/v0.7.2/TwinDial-0.7.2-macos-arm64.dmg.sha256) into the same folder as the disk image. In that folder, run
 
 ```sh
-shasum -a 256 -c TwinDial-0.7.1-macos-arm64.dmg.sha256
+shasum -a 256 -c TwinDial-0.7.2-macos-arm64.dmg.sha256
 ```
 
 The result should end in `OK`.
@@ -84,7 +88,7 @@ The result should end in `OK`.
 | Press volume up, volume down or mute | Control the current HDMI or DisplayPort output if it matches one DDC-capable display. Headphones, built-in audio and ambiguous matches pass through to macOS. |
 | Hold <kbd>Shift</kbd> + <kbd>Option</kbd> with a media key | Use a smaller step, with a minimum of one hardware unit. |
 | Click a speaker icon | Mute or restore the active output when supported. |
-| Right-click the menu bar icon | Open quick actions for Keep Awake, microphone mute, profiles, automation, compact mode, settings and Quit. |
+| Right-click the menu bar icon | Open quick actions for Keep Awake, microphone mute, profiles, automation, settings and Quit. |
 | Option-click the menu bar icon | Toggle Keep Awake in the selected mode. |
 | Click the pin | Keep the panel above other windows until you close it. |
 | Click a section chevron | Collapse or expand a section. Folded rows show the available levels and session status. |
@@ -96,7 +100,7 @@ The result should end in `OK`.
 
 Open **Settings → General** to choose which controls appear and set the language to English, Русский, Latviešu or the system default. TwinDial falls back to English.
 
-**Settings → General → Appearance** lets you drag sections into order or use the arrow buttons. Adjust panel opacity and preview the HUD size, position and duration. Compact mode hides monitor badges and normal battery details. Low charge remains visible. Disable **Scroll to adjust** to avoid accidental changes on a trackpad. Brightness scrolling is reserved for navigation with three or more displays.
+**Settings → General → Appearance** lets you drag sections into order or use the arrow buttons. Adjust panel opacity and preview the HUD size, position and duration. Disable **Scroll to adjust** to avoid accidental changes on a trackpad. Brightness scrolling is reserved for navigation with three or more displays.
 
 ### Brightness and Extra Dim
 
@@ -138,7 +142,7 @@ Choose a device in **Sound** to change the Mac’s default audio output. A check
 | Mac speakers, headphones, USB or Bluetooth | The slider adjusts system volume when the device supports it. macOS handles the volume keys. |
 | AirPlay | Connected receivers appear when Core Audio exposes them as outputs. The slider appears if the receiver supports volume control. |
 
-Click the device name beside **Sound** or **Microphone** to choose an output or input. Both menus mark the current device. The button next to **Microphone** toggles mute when Core Audio supports it. An app with its own input selection may ignore the system default. When macOS reports battery levels for the selected Bluetooth device, TwinDial shows them below the volume slider.
+Click the device name beside **Sound** or **Microphone** to choose an output or input. Both menus mark the current device. Click the microphone icon to toggle mute when Core Audio supports it. An orange crossed-out icon means the microphone is muted. An app with its own input selection may ignore the system default. When macOS reports battery levels for the selected Bluetooth device, TwinDial shows them below the volume slider.
 
 **Settings → Sound & Displays → Audio devices** adds optional device policies. Choose **Prefer built-in microphone** to use an available built-in input when switching to Bluetooth. Per-device choices override this preference, and a muted input will not be switched to an unmuted one. The first available priority device wins when a listed output connects or disconnects. A manual selection in TwinDial gives you a 30-second override. Expand **Device preferences** to set an individual initial cap or microphone. Bluetooth speakers can opt out of the headphone policy. Explicit profile inputs take precedence. Review mute in the calling app if it uses an independent input.
 
@@ -310,7 +314,7 @@ After the build, run `bash Tools/package.sh` on macOS with Python 3 installed. P
 
 ### Verify the public update channel
 
-Run `bash Tests/LiveUpdate.sh` on macOS to test the upgrade from the published 0.5.0 build. The test checks the pinned baseline ZIP, uses the scheduled updater to find the latest stable release, verifies its download and tests installation on quit with the original 0.5.0 helper. It checks both the installed version and the signed backup in a temporary directory. Pass a version such as `0.7.1` to require that exact release. The second argument selects 0.5.0, 0.5.1, 0.6.0, 0.6.1, 0.6.2, 0.6.3, 0.6.4 or 0.7.0. Release CI checks all eight. For 0.6.0 through 0.7.0 the test verifies the updater source against the pinned baseline before compiling it. Earlier baselines exercise the current lookup with their original bundle version and installer. The test never opens either app or replaces your installed copy.
+Run `bash Tests/LiveUpdate.sh` on macOS to test the upgrade from the published 0.5.0 build. The test checks the pinned baseline ZIP, uses the scheduled updater to find the latest stable release, verifies its download and tests installation on quit with the original 0.5.0 helper. It checks both the installed version and the signed backup in a temporary directory. Pass a version such as `0.7.2` to require that exact release. The second argument selects 0.5.0, 0.5.1, 0.6.0, 0.6.1, 0.6.2, 0.6.3, 0.6.4, 0.7.0 or 0.7.1. Release CI checks all nine. For 0.6.0 through 0.7.1 the test verifies the updater source against the pinned baseline before compiling it. Earlier baselines exercise the current lookup with their original bundle version and installer. The test never opens either app or replaces your installed copy.
 
 ## License
 

@@ -126,7 +126,12 @@ struct WorkspaceTests {
         data.preferences.cpu = 45
         data.preferences.interface = "en1"
         let oldBytes = try JSONEncoder().encode(data)
-        let restored = try DeskStore.decode(oldBytes)
+        var legacy = try JSONSerialization.jsonObject(with: oldBytes) as! [String: Any]
+        var options = legacy["options"] as! [String: Any]
+        precondition(options["compact"] as? Bool == false)
+        options["compact"] = true
+        legacy["options"] = options
+        let restored = try DeskStore.decode(JSONSerialization.data(withJSONObject: legacy))
         precondition(restored.rules.first?.rank == 8 && restored.preferences.cpu == 45)
         precondition(restored.preferences.adaptiveActivity == nil && restored.preferences.interface == "en1")
         data.preferences.adaptiveActivity = true

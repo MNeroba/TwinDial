@@ -316,7 +316,6 @@ enum Language {
         "Idle time": ("Период бездействия", "Dīkstāves laiks"),
         "Download folders": ("Папки загрузок", "Lejupielāžu mapes"),
         "Add folder": ("Добавить папку", "Pievienot mapi"),
-        "Compact mode": ("Компактный режим", "Kompaktais režīms"),
         "Panel opacity": ("Непрозрачность панели", "Paneļa necaurspīdīgums"),
         "Section order": ("Порядок блоков", "Sadaļu secība"),
         "Top": ("Вверху", "Augšā"),

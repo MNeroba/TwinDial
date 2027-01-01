@@ -240,7 +240,8 @@ struct DeskOptions: Codable, Equatable {
     var network = 100
     var grace = 60
     var wake = false
-    var compact = false
+    // Versions through 0.7.1 require this key when decoding a workspace after rollback.
+    private(set) var compact = false
     var order = ["Sound", "Brightness", "Keep Awake"]
     var collapsed = Set<String>()
     var opacity = 100

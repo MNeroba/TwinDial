@@ -79,7 +79,7 @@ jobs:
       - name: Select Xcode 26.3 on macOS 15
         if: needs.publish.result == 'success'
         run: echo "DEVELOPER_DIR=/Applications/Xcode_26.3.app/Contents/Developer" >> "$GITHUB_ENV"
-      - name: Check the published update from TwinDial 0.5.x through 0.7.0
+      - name: Check the published update from TwinDial 0.5.x through 0.7.1
         env:
           GH_TOKEN: ${{ github.token }}
           PUBLISHED: ${{ needs.publish.result }}
@@ -90,7 +90,7 @@ jobs:
             expected="$version"
           fi
           if [[ -n "$expected" ]]; then
-            for baseline in 0.7.0 0.6.4 0.6.3 0.6.2 0.6.1 0.6.0 0.5.1; do
+            for baseline in 0.7.1 0.7.0 0.6.4 0.6.3 0.6.2 0.6.1 0.6.0 0.5.1; do
               if [[ "$expected" != "$baseline" ]]; then
                 bash Tests/LiveUpdate.sh "$expected" "$baseline"
               fi
