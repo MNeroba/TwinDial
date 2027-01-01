@@ -65,7 +65,7 @@ jobs:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
-      - name: Check the published update from TwinDial 0.5.x
+      - name: Check the published update from TwinDial 0.5.x and 0.6.0
         env:
           GH_TOKEN: ${{ github.token }}
           PUBLISHED: ${{ needs.publish.result }}
@@ -77,4 +77,7 @@ jobs:
           bash Tests/LiveUpdate.sh "$expected" 0.5.0
           if [[ -n "$expected" && "$expected" != "0.5.1" ]]; then
             bash Tests/LiveUpdate.sh "$expected" 0.5.1
+          fi
+          if [[ -n "$expected" && "$expected" != "0.6.0" ]]; then
+            bash Tests/LiveUpdate.sh "$expected" 0.6.0
           fi

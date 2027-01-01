@@ -93,6 +93,26 @@ final class KeepAwake: NSObject, ObservableObject {
     var cpuThreshold = 20
     var networkThreshold = 100
     var idleSeconds = 60
+    var networkInterface = ""
+    private(set) var revision = 0
+    @Published private(set) var detail = ""
+    private var lastBusy = 0.0
+    private var downloadProbe = DownloadProbe()
+    private var checking: Task<Void, Never>?
+
+    func startDownloads(_ folders: [URL]) {
+        checking?.cancel()
+        let grace = Double(idleSeconds)
+        checking = Task {
+            let result = await Task.detached {
+                var probe = DownloadProbe()
+                return probe.check(folders, now: ProcessInfo.processInfo.systemUptime, grace: grace)
+            }.value
+            guard !Task.isCancelled else { return }
+            if result == .busy { start(limit: .folders(folders)) }
+            else { error = result == .idle ? L("No matching process, download or AC power.") : L("Folder unavailable") }
+        }
+    }
 
     private var lowBattery: Bool {
         batteryFloor > 0 && !SessionLimit.pluggedIn && (ActivitySample.charge ?? 101) <= batteryFloor
@@ -175,7 +195,14 @@ final class KeepAwake: NSObject, ObservableObject {
             error = L("Battery limit reached")
             return
         }
-        guard condition.valid() else {
+        checking?.cancel()
+        let folders: [URL]
+        switch condition {
+        case .folders(let urls): folders = urls
+        case .downloads(let url): folders = [url]
+        default: folders = []
+        }
+        guard !folders.isEmpty || condition.valid() else {
             error = L("No matching process, download or AC power.")
             return
         }
@@ -195,6 +222,12 @@ final class KeepAwake: NSObject, ObservableObject {
         expiry = nil
         deadline = nil
         error = nil
+        if condition != limit || !active {
+            lastBusy = ProcessInfo.processInfo.systemUptime
+            detail = ""
+            downloadProbe = DownloadProbe()
+        }
+        revision += 1
         assertion = id
         mode = next
         limit = condition
@@ -203,20 +236,38 @@ final class KeepAwake: NSObject, ObservableObject {
         if condition != .none {
             monitor = Task { [weak self] in
                 var sample: ActivitySample?
-                var lastBusy = ProcessInfo.processInfo.systemUptime
                 while !Task.isCancelled {
                     do { try await Task.sleep(for: .seconds(3)) } catch { return }
                     if case .activity(let network, let threshold, let grace) = condition {
-                        let current = ActivitySample.read(network: network)
-                        if let current, let old = sample,
-                           current.rate(since: old, network: network) >= Double(threshold) {
-                            lastBusy = current.time
+                        guard let self else { return }
+                        let now = ProcessInfo.processInfo.systemUptime
+                        guard let current = ActivitySample.read(network: network, interface: network ? self.networkInterface : "") else {
+                            self.lastBusy = now
+                            self.detail = L("Measurement unavailable")
+                            sample = nil
+                            continue
+                        }
+                        if let old = sample {
+                            let rate = current.rate(since: old, network: network)
+                            if rate >= Double(threshold) { self.lastBusy = current.time }
+                            let left = max(0, grace - Int(now - self.lastBusy))
+                            self.detail = String(format: "%.1f", rate) + (network ? " KiB/s" : "% CPU") +
+                                " · " + L("Idle time") + " \(left) s"
                         }
                         sample = current
-                        if ProcessInfo.processInfo.systemUptime - lastBusy >= Double(grace) {
-                            self?.finish(L("Activity ended"))
-                            return
-                        }
+                        if now - self.lastBusy >= Double(grace) { self.finish(L("Activity ended")); return }
+                    } else if !folders.isEmpty {
+                        guard let self else { return }
+                        let old = self.downloadProbe, grace = Double(self.idleSeconds)
+                        let (probe, result) = await Task.detached {
+                            var probe = old
+                            let result = probe.check(folders, now: ProcessInfo.processInfo.systemUptime, grace: grace)
+                            return (probe, result)
+                        }.value
+                        guard !Task.isCancelled else { return }
+                        self.downloadProbe = probe
+                        self.detail = result == .unavailable ? L("Folder unavailable") : L("Downloads")
+                        if result == .idle { self.finish(L("Session ended")); return }
                     } else {
                         let valid = await Task.detached { condition.valid() }.value
                         guard !Task.isCancelled else { return }
@@ -247,6 +298,7 @@ final class KeepAwake: NSObject, ObservableObject {
     }
 
     @objc func stop() {
+        checking?.cancel()
         guard releasePending(), let id = assertion else { return }
         guard power.release(id) else {
             error = L("Could not release Keep Awake. Retry or quit TwinDial.")
@@ -255,6 +307,8 @@ final class KeepAwake: NSObject, ObservableObject {
         expiry?.cancel()
         expiry = nil
         deadline = nil
+        revision += 1
+        detail = ""
         assertion = nil
         monitor?.cancel()
         monitor = nil
@@ -326,7 +380,7 @@ struct AwakeRow: View {
                     Button(L("Until process exits…")) { pid = ""; showPID = true }
                     Button(L("On AC power")) { awake.start(limit: .power) }
                     Button(L("While downloading")) {
-                        awake.start(limit: .folders([URL.downloadsDirectory] + awake.downloadFolders))
+                        awake.startDownloads([URL.downloadsDirectory] + awake.downloadFolders)
                     }
                     Button(L("Network") + " ≥ \(awake.networkThreshold) KiB/s") {
                         awake.start(limit: .activity(network: true, threshold: awake.networkThreshold, grace: awake.idleSeconds))
@@ -349,6 +403,7 @@ struct AwakeRow: View {
                     if enabled != awake.active { awake.toggle() }
                 })).toggleStyle(.switch).labelsHidden().controlSize(.small)
             }
+            if !awake.detail.isEmpty { Text(awake.detail).font(.caption).foregroundStyle(.secondary) }
             if let error = awake.error { Text(error).font(.caption).foregroundStyle(.orange) }
         }
         .popover(isPresented: $showTime) {

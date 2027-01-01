@@ -130,6 +130,7 @@ struct Preferences: View {
                 }.disabled(!desk.data.automation)
             }
         }
+        DistanceSettings(desk: desk, sensor: desk.proximity, config: $desk.data.preferences.dimming)
         Section(L("Conditions")) {
             ForEach($desk.data.rules) { $item in
                 HStack {
@@ -197,6 +198,10 @@ struct UpdateSettings: View {
                 }
                 Spacer()
                 Link("GitHub Releases", destination: Updater.releases)
+            }
+            if updates.ready { Button(L("Cancel download")) { updates.discard() }.disabled(updates.busy) }
+            if let date = updates.lastSuccess {
+                Text(L("Last check") + " · " + date.formatted()).font(.caption).foregroundStyle(.secondary)
             }
             if !updates.status.isEmpty { Text(updates.status) }
         }
@@ -316,8 +321,8 @@ extension RuleCondition {
         case .time: return time(minute)
         case .window: return time(minute) + "–" + time(end)
         case .low: return value + "%"
-        case .ac, .battery: return ""
-        case .process, .exit: return value
+        case .ac, .battery, .mains, .unplugged: return ""
+        case .process, .exit, .alive, .stopped: return value
         default: return label
         }
     }
@@ -332,14 +337,14 @@ private struct ConditionEditor: View {
 
     private var choices: [(String,String)] {
         switch condition.trigger {
-        case .app, .quit:
+        case .app, .quit, .running, .absent:
             var apps: [String:String] = [:]
             for app in NSWorkspace.shared.runningApplications where app.activationPolicy == .regular {
                 if let key = app.bundleIdentifier { apps[key] = app.localizedName ?? key }
             }
             return apps.map { ($0.key,$0.value) }.sorted { $0.1 < $1.1 }
-        case .audio, .audioOff: return audio.devices.map { ($0.id.uid,audio.label($0)) }
-        case .screen, .screenOff: return controls.panels.map { ($0.deskKey,$0.name) }
+        case .audio, .audioOff, .connected, .disconnected: return audio.devices.map { ($0.id.uid,audio.label($0)) }
+        case .screen, .screenOff, .attached, .detached: return controls.panels.map { ($0.deskKey,$0.name) }
         default: return []
         }
     }
@@ -373,8 +378,8 @@ private struct ConditionEditor: View {
             case .low:
                 Stepper(condition.value + "%", value: Binding(get: { Int(condition.value) ?? 20 },
                     set: { condition.value = String($0) }), in: 1...100)
-            case .ac, .battery: EmptyView()
-            case .process, .exit: TextField(L("Executable name"), text: $condition.value)
+            case .ac, .battery, .mains, .unplugged: EmptyView()
+            case .process, .exit, .alive, .stopped: TextField(L("Executable name"), text: $condition.value)
             default:
                 let options = choices
                 Picker(L("Target"), selection: Binding(get: { condition.value }, set: { value in

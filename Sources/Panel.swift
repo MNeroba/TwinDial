@@ -67,6 +67,9 @@ final class Panel: ObservableObject, Identifiable {
 
     private let light = Level(.brightness)
     private let sound = Level(.volume)
+    var lightSettled: Bool { light.writer == nil && brightnessError.isEmpty && !deferredRebind && route != .probing }
+    var soundSettled: Bool { sound.writer == nil && volume != nil && volumeError.isEmpty && !deferredRebind }
+    private var extraBeforeFallback: Float?
     private var savedVolume: Float?
     private var lastService: UInt64?
     private var overlay: NSWindow?
@@ -214,22 +217,22 @@ final class Panel: ObservableObject, Identifiable {
             if lightStart == light.revision {
                 if useNative, let level {
                     route = .hdr
-                    brightness = measured(level, after: light.confirmed)
+                    brightness = measured(level, after: extraBeforeFallback ?? light.confirmed)
                     shade()
                 } else if let hardware {
                     route = .ddc
-                    brightness = measured(hardware.0, after: light.confirmed)
+                    brightness = measured(hardware.0, after: extraBeforeFallback ?? light.confirmed)
                     light.maximum = hardware.1
                     shade()
                 } else {
                     route = .dim
-                    if brightness < 0 { brightness = Dial.clamp(1 + brightness / 0.90) }
+                    if brightness < 0 { extraBeforeFallback = brightness; brightness = Dial.clamp(1 + brightness / 0.90) }
                     else if previous != .dim && overlay == nil { brightness = 1 }
                     dim(brightness)
                     missing.append(light)
                 }
                 light.confirmed = brightness
-                if route != .dim { light.attempts = 0 }
+                if route != .dim { light.attempts = 0; extraBeforeFallback = nil }
                 if !light.changes.isEmpty { startWriter(light) }
             }
             let audio = Dial.reading(await device?.read(.volume))
@@ -310,6 +313,7 @@ final class Panel: ObservableObject, Identifiable {
         level.revision += 1
         guard level.writer == nil else { return }
         if level === light && route == .dim {
+            extraBeforeFallback = nil
             brightness = target(for: light, hardware: false)
             light.confirmed = brightness
             dim(brightness)

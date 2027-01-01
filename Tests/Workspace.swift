@@ -75,6 +75,35 @@ struct WorkspaceTests {
         late.ac = true
         precondition(!critical.matches(late))
         precondition(DeskRule.winner([night], previous: late, current: late, recheck: false) == nil)
+        var quit = DeskRule(profile: p.id, trigger: .quit, value: "Steam")
+        quit.extra = [RuleCondition(trigger: .window, minute: 1320, end: 360)]
+        precondition(!quit.fires(previous: a, current: b))
+        var gaming = b
+        gaming.apps.insert("Steam")
+        precondition(quit.fires(previous: gaming, current: b))
+        var manual = p
+        manual.input = "usb"
+        manual.micMuted = false
+        manual.output = "airpods"
+        p.leaveAwake = true
+        let returnTo = p.previousValues(in: manual)
+        precondition(returnTo.input.isEmpty && returnTo.output.isEmpty && !returnTo.changesAwake)
+        var gate = DistanceGate()
+        let settings = ProximityOptions()
+        for (now, rssi, result) in [(0,-85,false),(21,-85,false),(22,-56,false),(25,-80,false),
+                                    (46,-80,true),(47,-60,true),(48,-61,false),(50,127,false)] {
+            gate.sample(rssi, disconnected: false, idle: 60, now: Double(now), config: settings)
+            precondition(gate.dimmed == result)
+        }
+        let domain = "TwinDial.Test." + UUID().uuidString
+        let defaults = UserDefaults(suiteName: domain)!
+        defer { defaults.removePersistentDomain(forName: domain) }
+        defaults.set(encoded, forKey: DeskStore.legacy)
+        let loaded = DeskStore.load(defaults)
+        precondition(!loaded.1 && loaded.0.profiles == decoded.profiles)
+        defaults.set(Data("broken".utf8), forKey: DeskStore.key)
+        let backup = DeskStore.load(defaults)
+        precondition(backup.1 && backup.0.profiles == decoded.profiles && defaults.data(forKey: DeskStore.legacy) == encoded)
         let content = Data("test".utf8)
         let hash = SHA256.hash(data: content).map { String(format: "%02x", $0) }.joined()
         let file = "TwinDial-0.10.0-macos-arm64.zip"

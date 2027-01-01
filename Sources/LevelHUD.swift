@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 
 struct LevelDisplay: Equatable {
-    enum Kind { case brightness, volume }
+    enum Kind { case brightness, volume, microphone }
     let kind: Kind
     let name: String
     let value: Float?
@@ -12,11 +12,12 @@ struct LevelDisplay: Equatable {
         self.kind = kind
         self.name = name
         self.value = value.flatMap { $0.isFinite ? max(kind == .brightness ? -0.90 : 0, min(1, $0)) : nil }
-        self.muted = kind == .volume && muted
+        self.muted = kind != .brightness && muted
     }
 
     var glyph: String {
         guard let value else { return "exclamationmark.triangle" }
+        if kind == .microphone { return muted ? "mic.slash.fill" : "mic.fill" }
         if kind == .brightness { return value < 0 ? "moon.fill" : "sun.max.fill" }
         if muted || value == 0 { return "speaker.slash.fill" }
         if value < 1 / 3 { return "speaker.wave.1.fill" }
@@ -25,12 +26,13 @@ struct LevelDisplay: Equatable {
 
     var label: String {
         guard let value else { return L("Unconfirmed") }
+        if kind == .microphone { return muted ? L("Muted") : L("Microphone on") }
         return muted ? L("Muted") : value.formatted(.percent.precision(.fractionLength(0)))
     }
 
     // Fractional segments still show a change for Shift-Option adjustments.
     func fill(_ segment: Int) -> CGFloat {
-        muted ? 0 : CGFloat(Dial.clamp(abs(value ?? 0) * 16 - Float(segment)))
+        muted || kind == .microphone ? 0 : CGFloat(Dial.clamp(abs(value ?? 0) * 16 - Float(segment)))
     }
 
     static let size = CGSize(width: 200, height: 190)
@@ -74,7 +76,7 @@ private struct LevelView: View {
         .scaleEffect(scale)
         .frame(width: LevelDisplay.size.width * scale, height: LevelDisplay.size.height * scale)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel((level.kind == .brightness ? L("Brightness, ") : L("Volume, ")) + level.name)
+        .accessibilityLabel((level.kind == .brightness ? L("Brightness, ") : (level.kind == .microphone ? L("Microphone") + " " : L("Volume, "))) + level.name)
         .accessibilityValue(level.label)
     }
 }
@@ -121,6 +123,11 @@ final class LevelHUD: ObservableObject {
     func systemVolume(_ name: String, muted: Bool) -> (Float?) -> Void {
         let screen = NSScreen.screens.first { $0.frame.contains(NSEvent.mouseLocation) } ?? NSScreen.main
         return begin(.volume, name: name, display: screen?.displayID, muted: muted)
+    }
+
+    func microphone(_ name: String, muted: Bool?) {
+        let screen = NSScreen.screens.first { $0.frame.contains(NSEvent.mouseLocation) } ?? NSScreen.main
+        begin(.microphone, name: name, display: screen?.displayID, muted: muted ?? false)(muted == nil ? nil : 1)
     }
 
     func dismiss() {

@@ -26,10 +26,6 @@ final class Controls: NSObject, ObservableObject {
         #else
         audio.start()
         detect()
-        if !MediaKeyTap.isAccessibilityTrusted && !UserDefaults.standard.bool(forKey: "didAskForMediaKeys") {
-            UserDefaults.standard.set(true, forKey: "didAskForMediaKeys")
-            request()
-        }
         NotificationCenter.default.addObserver(self, selector: #selector(schedule), name: NSApplication.didChangeScreenParametersNotification, object: nil)
         for event in [NSWorkspace.didWakeNotification, NSWorkspace.screensDidWakeNotification, NSWorkspace.sessionDidBecomeActiveNotification] {
             NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(schedule), name: event, object: nil)
@@ -145,15 +141,22 @@ final class Controls: NSObject, ObservableObject {
         login = SMAppService.mainApp.status == .enabled
     }
 
+    var onManual: (Panel, Bool) -> Void = { _,_ in }
+    var absoluteLink: () -> Bool = { false }
     var linked: () -> Bool = { false }
     func handle(_ action: MediaKeyAction, fine: Bool) -> Bool {
         let step = action.signedDelta(fineStep: fine)
         if action.isBrightness {
             let mouse = NSEvent.mouseLocation
             guard let panel = panels.first(where: { $0.screen?.frame.contains(mouse) == true }) else { return false }
+            onManual(panel, false)
+            let common = panel.brightness + step
             panel.adjust(step, feedback: hud.begin(.brightness, name: panel.name, display: panel.id))
             if linked() {
-                for other in panels where other !== panel { other.adjust(step) }
+                for other in panels where other !== panel {
+                    onManual(other, false)
+                    if absoluteLink() { other.setLight(common) } else { other.adjust(step) }
+                }
             }
         } else {
             guard let current = AudioOutputInfo.currentDefaultOutput(),
@@ -161,6 +164,7 @@ final class Controls: NSObject, ObservableObject {
                   panels[index].volume != nil else { return false }
             let panel = panels[index]
             let feedback = hud.begin(.volume, name: panel.name, display: panel.id)
+            onManual(panel, true)
             if action == .muteToggle { panel.mute(feedback: feedback) }
             else { panel.adjustSound(step, feedback: feedback) }
         }
@@ -295,6 +299,7 @@ final class MenuBarController: NSObject, NSApplicationDelegate, NSPopoverDelegat
 
     func applicationWillTerminate(_ notification: Notification) {
         desk.meter.stop()
+        desk.flush()
         desk.saveVolumes()
         desk.updates.onQuit(automatic: desk.data.automaticInstall && desk.data.automaticChecks)
     }

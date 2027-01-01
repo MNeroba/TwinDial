@@ -14,10 +14,39 @@ struct DeskProfile: Identifiable, Codable, Equatable {
     var hotkey = 0
     var symbol: String?
     var tint: String?
+    var favorite: Bool?
+    var leaveAwake: Bool?
+    var seconds: Int?
+    var allowUnmute: Bool?
+
+    // In v1 a missing mode meant "stop". Only new profiles default to "unchanged".
+    var changesAwake: Bool { leaveAwake != true }
+    mutating func clearAudio() { output = ""; volume = nil; muted = nil }
+    mutating func clearInput() { input = ""; micMuted = nil }
+
+    func previousValues(in snapshot: DeskProfile) -> DeskProfile {
+        var old = snapshot
+        old.lights = snapshot.lights.filter { lights[$0.key] != nil }
+        if output.isEmpty { old.clearAudio() }
+        else if output == snapshot.output {
+            if volume == nil { old.volume = nil }
+            if muted == nil { old.muted = nil }
+            if old.volume == nil && old.muted == nil { old.clearAudio() }
+        }
+        if input.isEmpty || (input == snapshot.input && micMuted == nil) { old.clearInput() }
+        if old.micMuted == false { old.micMuted = nil }
+        old.leaveAwake = !changesAwake
+        return old
+    }
 }
 
 struct DeskRule: Identifiable, Codable, Equatable {
     enum Trigger: String, CaseIterable, Codable {
+        case running = "App is running", absent = "App is closed"
+        case connected = "Output is connected", disconnected = "Output is absent"
+        case attached = "Display is connected", detached = "Display is absent"
+        case alive = "Process is running", stopped = "Process is absent"
+        case mains = "On AC power", unplugged = "On battery"
         case window = "Time range", low = "Battery below"
         case time = "Daily at", app = "App starts", quit = "App quits"
         case audio = "Output connected", audioOff = "Output disconnected"
@@ -64,24 +93,38 @@ struct DeskRule: Identifiable, Codable, Equatable {
         return (days?.contains(day) ?? true) && items.allSatisfy { $0.matches(s) }
     }
 
+    var momentary: Bool { conditions.contains { $0.trigger == .time } }
+    var reversible: Bool { restore == true && !momentary }
+    var persistent: Bool { conditions.allSatisfy { !$0.event } }
+
     func fires(previous: DeskSnapshot, current: DeskSnapshot) -> Bool {
-        !matches(previous) && matches(current)
+        guard matches(current) else { return false }
+        let edges = conditions.filter(\.event)
+        if any == true {
+            return conditions.contains {
+                $0.matches(current, days: days) && ($0.event ? !$0.matches(previous) : !$0.matches(previous, days: days))
+            }
+        }
+        if edges.isEmpty { return !matches(previous) }
+        return edges.allSatisfy { !$0.matches(previous) }
+    }
+
+    // Only observed events can enter. State rules remain contenders while true.
+    static func contenders(_ rules: [DeskRule], held: Set<UUID>, previous: DeskSnapshot?,
+                           current: DeskSnapshot, recheck: Bool) -> [DeskRule] {
+        rules.enumerated().filter { _, rule in
+            guard rule.matches(current) else { return false }
+            if held.contains(rule.id) && !rule.momentary { return true }
+            if let previous, rule.fires(previous: previous, current: current) { return true }
+            return recheck && (rule.persistent || (rule.conditions.count == 1 && rule.first.resumable && !rule.momentary))
+        }.sorted { lhs, rhs in
+            lhs.element.rank == rhs.element.rank ? lhs.offset < rhs.offset : lhs.element.rank > rhs.element.rank
+        }.map(\.element)
     }
 
     static func winner(_ rules: [DeskRule], previous: DeskSnapshot?, current: DeskSnapshot,
                        recheck: Bool) -> DeskRule? {
-        var best: DeskRule?
-        for rule in rules where rule.matches(current) {
-            let entered = previous.map { !rule.matches($0) } ?? false
-            // Legacy disconnect/quit rules are edges, not an instruction to apply every time
-            // the Mac wakes without that device. Ranges and positive states can be resumed.
-            let resume = recheck && rule.conditions.contains {
-                $0.resumable && $0.matches(current, days: rule.any == true ? rule.days : nil)
-            }
-            guard (entered || resume), rule.rank > (best?.rank ?? Int.min) else { continue }
-            best = rule
-        }
-        return best
+        contenders(rules, held: [], previous: previous, current: current, recheck: recheck).first
     }
 }
 
@@ -93,6 +136,12 @@ struct RuleCondition: Codable, Equatable, Identifiable {
     var value = ""
     var label = ""
 
+    var event: Bool {
+        switch trigger {
+        case .audio, .audioOff, .screen, .screenOff, .app, .quit, .process, .exit, .ac, .battery, .time: true
+        default: false
+        }
+    }
     var resumable: Bool {
         switch trigger {
         case .audioOff, .screenOff, .exit, .quit, .battery: return false
@@ -101,7 +150,7 @@ struct RuleCondition: Codable, Equatable, Identifiable {
     }
     var valid: Bool {
         switch trigger {
-        case .time, .ac, .battery: return true
+        case .time, .ac, .battery, .mains, .unplugged: return true
         case .window: return end != minute
         case .low: return (1...100).contains(Int(value) ?? 0)
         default: return !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -117,11 +166,11 @@ struct RuleCondition: Codable, Equatable, Identifiable {
         case .time: return s.minute == minute
         case .window: return minute < end ? s.minute >= minute && s.minute < end : s.minute >= minute || s.minute < end
         case .low: return !s.ac && (s.charge ?? 101) < (Int(value) ?? 0)
-        case .app, .quit: return s.apps.contains(value) == (trigger == .app)
-        case .audio, .audioOff: return s.audio.contains(value) == (trigger == .audio)
-        case .screen, .screenOff: return s.displays.contains(value) == (trigger == .screen)
-        case .process, .exit: return s.processes.contains(value) == (trigger == .process)
-        case .ac, .battery: return s.ac == (trigger == .ac)
+        case .app, .quit, .running, .absent: return s.apps.contains(value) == (trigger == .app || trigger == .running)
+        case .audio, .audioOff, .connected, .disconnected: return s.audio.contains(value) == (trigger == .audio || trigger == .connected)
+        case .screen, .screenOff, .attached, .detached: return s.displays.contains(value) == (trigger == .screen || trigger == .attached)
+        case .process, .exit, .alive, .stopped: return s.processes.contains(value) == (trigger == .process || trigger == .alive)
+        case .ac, .battery, .mains, .unplugged: return s.ac == (trigger == .ac || trigger == .mains)
         }
     }
 }
@@ -186,9 +235,117 @@ struct DeskOptions: Codable, Equatable {
     var hudScale = 100
     var hudPosition = "Bottom"
     var hudDelay = 12
+    var absoluteLink: Bool?
+    var hideSetup: Bool?
+    var wheel: Bool?
+    var interface: String?
+    var perDevice: [String: DevicePolicy]?
+    var proximity: ProximityOptions?
+    var dimming: ProximityOptions {
+        get { proximity ?? ProximityOptions() }
+        set { proximity = newValue }
+    }
+    func limit(for uid: String, headphones: Bool) -> Float {
+        let policy = perDevice?[uid]
+        if let cap = policy?.cap { return Float(cap) / 100 }
+        return safe && (policy?.headphones ?? headphones) ? Float(cap) / 100 : 1
+    }
 
     func initialLevel(_ level: Float, saved: Float?, headphones: Bool) -> Float {
         let target = remember ? saved ?? level : level
         return min(max(0, target), safe && headphones ? Float(cap) / 100 : 1)
+    }
+}
+
+struct DevicePolicy: Codable, Equatable {
+    var cap: Int?
+    var input: String?
+    var headphones: Bool?
+}
+struct ProximityOptions: Codable, Equatable {
+    var enabled = false
+    var address = ""
+    var name = ""
+    var threshold = -75
+    var delay = 20
+    var opacity = 75
+    var disconnect = false
+}
+
+// A nearby reading arms the detector. Missing RSSI never counts as weak signal.
+struct DistanceGate {
+    var armed = false
+    var dimmed = false
+    var since: TimeInterval?
+    var near = 0
+    mutating func sample(_ signal: Int?, disconnected: Bool, idle: Double, now: Double, config: ProximityOptions) {
+        let valid = signal.flatMap { (-126 ... -1).contains($0) ? $0 : nil }
+        let close = valid.map { $0 >= config.threshold + 8 } ?? false
+        if close || (config.disconnect && !disconnected && valid == nil) { armed = true }
+        near = close ? near + 1 : 0
+        if idle < 1 || near >= 2 || (valid == nil && !(disconnected && config.disconnect)) {
+            dimmed = false
+            since = nil
+        }
+        guard armed, (valid.map { $0 <= config.threshold } ?? (disconnected && config.disconnect)) else {
+            since = nil
+            return
+        }
+        if since == nil { since = now }
+        if idle >= Double(config.delay), now - (since ?? now) >= Double(config.delay) { dimmed = true }
+    }
+}
+
+// Keep v1 intact for downgrades. Never replace unreadable data with empty settings.
+enum DeskStore {
+    static let key = "workspace.v2"
+    static let backup = key + ".backup"
+    static let legacy = "workspace.v1"
+    static func decode(_ bytes: Data) throws -> DeskData {
+        guard bytes.count <= 4_194_304 else { throw CocoaError(.fileReadTooLarge) }
+        let data = try JSONDecoder().decode(DeskData.self, from: bytes)
+        let ids = Set(data.profiles.map(\.id))
+        let o = data.preferences
+        guard ids.count == data.profiles.count, Set(data.rules.map(\.id)).count == data.rules.count,
+              data.profiles.allSatisfy({ p in
+                  (0...9).contains(p.hotkey) && !p.name.isEmpty && p.lights.values.allSatisfy { (-0.9...1).contains($0) }
+                  && (0...1).contains(p.volume ?? 0) && (0...31536000).contains(p.seconds ?? 0)
+              }), data.rules.allSatisfy({ rule in
+                  ids.contains(rule.profile) && rule.conditions.allSatisfy {
+                      $0.valid && (0..<1440).contains($0.minute) && (0..<1440).contains($0.end)
+                  } && (rule.days ?? []).allSatisfy { (1...7).contains($0) }
+              }), Set(o.order) == Set(DeskOptions().order), o.order.count == 3,
+              Set(o.priority).count == o.priority.count, (5...100).contains(o.cap),
+              (60...100).contains(o.opacity), (65...140).contains(o.hudScale), (5...50).contains(o.hudDelay),
+              (15...600).contains(o.grace), (5...95).contains(o.cpu), (1...5000).contains(o.network),
+              (10...120).contains(o.dimming.delay), (-95 ... -45).contains(o.dimming.threshold),
+              (10...90).contains(o.dimming.opacity),
+              (o.perDevice ?? [:]).values.allSatisfy({ (0...100).contains($0.cap ?? 0) })
+        else { throw CocoaError(.fileReadCorruptFile) }
+        return data
+    }
+
+    static func load(_ defaults: UserDefaults) -> (DeskData, Bool) {
+        var recovered = false
+        for name in [key, backup, legacy] {
+            guard let raw = defaults.data(forKey: name) else { continue }
+            if let data = try? decode(raw) {
+                if name != key { defaults.set(raw, forKey: key) }
+                if name == legacy { defaults.set(raw, forKey: backup) }
+                return (data, recovered)
+            }
+            defaults.set(raw, forKey: name + ".unreadable")
+            recovered = true
+        }
+        return (DeskData(), recovered)
+    }
+
+    static func save(_ data: DeskData, to defaults: UserDefaults) throws {
+        let bytes = try JSONEncoder().encode(data)
+        _ = try decode(bytes)
+        if let old = defaults.data(forKey: key), (try? decode(old)) != nil {
+            defaults.set(old, forKey: backup)
+        }
+        defaults.set(bytes, forKey: key)
     }
 }

@@ -7,7 +7,7 @@ struct ActivitySample: Sendable {
     let idle: UInt32
     let traffic: [String: [UInt32]]
 
-    static func read(network: Bool) -> Self? {
+    static func read(network: Bool, interface: String = "") -> Self? {
         var counters = [String: [UInt32]]()
         var cpu = host_cpu_load_info_data_t()
         if network {
@@ -23,7 +23,9 @@ struct ActivitySample: Sendable {
                       item.ifa_flags & UInt32(IFF_UP) != 0,
                       let raw = item.ifa_data else { continue }
                 let stats = raw.assumingMemoryBound(to: if_data.self).pointee
-                counters[String(cString: item.ifa_name)] = [stats.ifi_ibytes, stats.ifi_obytes]
+                let name = String(cString: item.ifa_name)
+                if !interface.isEmpty && name != interface { continue }
+                counters[name] = [stats.ifi_ibytes, stats.ifi_obytes]
             }
         } else {
             var count = mach_msg_type_number_t(MemoryLayout<host_cpu_load_info_data_t>.size / MemoryLayout<integer_t>.size)
@@ -37,6 +39,7 @@ struct ActivitySample: Sendable {
             }
             guard status == KERN_SUCCESS else { return nil }
         }
+        if network && counters.isEmpty { return nil }
         let ticks = cpu.cpu_ticks
         return Self(time: ProcessInfo.processInfo.systemUptime, busy: ticks.0 &+ ticks.1 &+ ticks.3,
                     idle: ticks.2, traffic: counters)
@@ -67,5 +70,29 @@ struct ActivitySample: Sendable {
             return max(0, min(100, 100 * now / full))
         }
         return nil
+    }
+}
+
+struct DownloadProbe: Sendable {
+    enum Result { case busy, idle, unavailable }
+    private var files = [String: String]()
+    private var progress = 0.0
+
+    mutating func check(_ urls: [URL], now: Double, grace: Double) -> Result {
+        var next = [String: String]()
+        var failed = false
+        for url in urls {
+            do {
+                let keys: Set<URLResourceKey> = [.fileSizeKey, .contentModificationDateKey]
+                for file in try FileManager.default.contentsOfDirectory(at: url, includingPropertiesForKeys: Array(keys))
+                    where ["download","crdownload","part"].contains(file.pathExtension.lowercased()) {
+                    let info = try file.resourceValues(forKeys: keys)
+                    next[file.path] = "\(info.fileSize ?? 0):\(info.contentModificationDate?.timeIntervalSince1970 ?? 0)"
+                }
+            } catch { failed = true }
+        }
+        if next != files { progress = now; files = next }
+        if !next.isEmpty && now - progress < grace { return .busy }
+        return failed ? .unavailable : .idle
     }
 }

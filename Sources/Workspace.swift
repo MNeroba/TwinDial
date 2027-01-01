@@ -51,7 +51,21 @@ private enum DeviceProbe {
 
 @MainActor
 final class Workspace: ObservableObject {
-    private static let key = "workspace.v1"
+    let proximity = Proximity()
+    var distanceConfig: ProximityOptions {
+        var next = data.preferences.dimming
+        if !data.automation || pausedUntil != nil || awake.locked { next.enabled = false }
+        return next
+    }
+    func updateDistance() {
+        proximity.configure(distanceConfig, preview: proximity.preview && !awake.locked)
+    }
+    private var saveTask: Task<Void, Never>?
+    func flush() {
+        saveTask?.cancel()
+        do { try DeskStore.save(data, to: .standard) }
+        catch { message = L("Settings could not be saved") }
+    }
     let controls: Controls
     let awake: KeepAwake
     let updates = Updater()
@@ -59,7 +73,15 @@ final class Workspace: ObservableObject {
     @Published var data: DeskData {
         didSet {
             #if !INTERFACE_TEST
-            if let bytes = try? JSONEncoder().encode(data) { UserDefaults.standard.set(bytes, forKey: Self.key) }
+            saveTask?.cancel()
+            saveTask = Task { [weak self] in
+                do { try await Task.sleep(for: .milliseconds(200)) } catch { return }
+                self?.flush()
+            }
+            if oldValue.automaticChecks != data.automaticChecks || oldValue.automaticInstall != data.automaticInstall {
+                if !data.automaticChecks || !data.automaticInstall { updates.discard() }
+            }
+            updateDistance()
             #endif
             awake.allowLocked = data.allowLocked
             if !data.allowLocked && awake.locked { awake.stop() }
@@ -70,10 +92,15 @@ final class Workspace: ObservableObject {
                 if (!oldValue.preferences.notify && data.preferences.notify) ||
                     (!oldValue.preferences.lowAlert && data.preferences.lowAlert) { Notices.authorize() }
             }
-            if !data.automation || !data.rules.contains(where: \.enabled) { stack.removeAll() }
+
             if oldValue.standard != data.standard { syncPanels() }
             if oldValue.profiles.map(\.hotkey) != data.profiles.map(\.hotkey) { bindKeys() }
-            if oldValue.rules != data.rules || oldValue.automation != data.automation { previous = nil }
+            if oldValue.rules != data.rules || oldValue.automation != data.automation {
+                previous = nil
+                recheck = true
+                held = []
+                if !data.automation || !data.rules.contains(where: \.enabled) { endAutomation() }
+            }
         }
     }
     let meter = MicMeter()
@@ -81,7 +108,20 @@ final class Workspace: ObservableObject {
     @Published var pinned = false
     @Published var pausedUntil: Date?
     @Published var history: [String] = []
-    private var recheck = false
+    private var recheck = true
+    @Published private(set) var held = Set<UUID>()
+    @Published private(set) var activeRule: UUID?
+    @Published private(set) var snapshot: DeskSnapshot?
+    @Published private(set) var switchingProfile = false
+    @Published private(set) var partial = false
+    @Published private(set) var modified = false
+    private var expected: DeskProfile?
+    private var lastManual = Date.distantPast
+    private var manualOutput = false
+    private var manualInput = false
+    private var manualLights = Set<String>()
+    private var manualSound = false
+    private var request = UUID()
     private var names = Set<String>()
     private var warned = Set<String>()
     private var lastOutput: AudioOutput.ID?
@@ -90,7 +130,6 @@ final class Workspace: ObservableObject {
     private var preferredTask: Task<Void, Never>?
     private var profileOutput: String?
     private var profileInput: String?
-    private var switchingProfile = false
     private var restoredVolume = false
     private var volumes = UserDefaults.standard.dictionary(forKey: "volume.v1") as? [String: Float] ?? [:]
     private var volumeObservers = Set<AnyCancellable>()
@@ -98,7 +137,9 @@ final class Workspace: ObservableObject {
 
     private struct Saved {
         let rule: DeskRule
-        let state: DeskProfile
+        var state: DeskProfile
+        var target: DeskProfile
+        var awakeRevision: Int
         let highlighted: UUID?
         let deadline: Date?
         let limit: SessionLimit
@@ -107,6 +148,7 @@ final class Workspace: ObservableObject {
 
     private func configure() {
         let options = data.preferences
+        awake.networkInterface = options.interface ?? ""
         awake.batteryFloor = options.protect ? options.floor : 0
         awake.cpuThreshold = options.cpu
         awake.networkThreshold = options.network
@@ -139,8 +181,8 @@ final class Workspace: ObservableObject {
     private func watchAudio() {
         names = Set(audio.devices.map { $0.id.uid })
         lastOutput = audio.current?.id
-        restoredVolume = true
-        rememberCurrentLevel()
+        restoredVolume = false
+        if let out = audio.current, !out.transport.isDisplay { levelChanged(audio.level?.volume, output: out) }
         audio.$devices.dropFirst().sink { [weak self] devices in
             guard let self else { return }
             let next = Set(devices.map { $0.id.uid })
@@ -151,7 +193,7 @@ final class Workspace: ObservableObject {
             self.preferredTask?.cancel()
             self.preferredTask = Task { [weak self] in
                 do { try await Task.sleep(for: .milliseconds(500)) } catch { return }
-                guard let self, !self.awake.locked, !self.switchingProfile,
+                guard let self, !self.awake.locked, !self.switchingProfile, Date().timeIntervalSince(self.lastManual) > 30,
                       let id = self.data.preferences.priority.first(where: { self.names.contains($0) }),
                       let out = self.audio.devices.first(where: { $0.id.uid == id }) else { return }
                 self.audio.select(out)
@@ -174,14 +216,16 @@ final class Workspace: ObservableObject {
                 } else { self.levelChanged(self.audio.level?.volume, output: out) }
                 if self.panelVisible() || self.data.preferences.lowAlert { self.refreshBattery() }
             }
-            if out.transport == .bluetooth && self.profileInput == nil {
+            let preferred = self.data.preferences.perDevice?[out.id.uid]?.input ??
+                (out.transport == .bluetooth ? self.data.preferences.smartMic : "")
+            if !preferred.isEmpty && self.profileInput == nil && !self.switchingProfile {
                 self.smartTask = Task { [weak self] in
                     do { try await Task.sleep(for: .milliseconds(900)) } catch { return }
                     guard let self, self.audio.current?.id == out.id, !self.awake.locked,
-                          self.profileInput == nil, !self.data.preferences.smartMic.isEmpty else { return }
+                          self.profileInput == nil, !self.switchingProfile else { return }
                     self.refreshInputs()
-                    if let mic = self.inputs.first(where: { $0.id.uid == self.data.preferences.smartMic }),
-                       self.input?.id != mic.id { self.selectMic(mic) }
+                    if let mic = self.inputs.first(where: {  $0.id.uid == preferred }),
+                       self.input?.id != mic.id { self.selectMic(mic, manual: false) }
                 }
             }
         }.store(in: &bindings)
@@ -194,17 +238,33 @@ final class Workspace: ObservableObject {
     private func levelChanged(_ value: Float?, output: AudioOutput, panel: Panel? = nil) {
         guard let value, audio.current?.id == output.id, !awake.locked else { return }
         guard !restoredVolume else { remember(value, for: output); return }
-        restoredVolume = true
+        guard audio.canControl(output), !switchingProfile, !restoring else { return }
         let options = data.preferences
-        let target = options.initialLevel(value, saved: volumes[output.id.uid],
-            headphones: output.transport == .bluetooth || output.transport == .headphones)
-        guard profileOutput != output.id.uid, abs(target - value) > 0.001 else { remember(value, for: output); return }
+        let cap = options.limit(for: output.id.uid, headphones: output.transport == .bluetooth || output.transport == .headphones)
+        let target = min(cap, options.remember ? volumes[output.id.uid] ?? value : value)
+        if abs(target - value) <= 0.01 {
+            restoredVolume = true
+            remember(value, for: output)
+            return
+        }
+        restoring = true
         Task { [weak self, weak panel] in
-            guard let self, self.audio.canControl(output), !self.awake.locked else { return }
+            guard let self else { return }
+            defer { self.restoring = false }
+            guard self.audio.canControl(output), !self.awake.locked, !self.switchingProfile else { return }
             if let panel { panel.setSound(target) }
             else { self.audio.setVolume(target, for: output) }
+            try? await Task.sleep(for: .milliseconds(450))
+            guard self.audio.canControl(output), !self.switchingProfile else { return }
+            self.audio.refresh()
+            let actual = panel == nil ? self.audio.level?.volume : panel?.volume
+            if let actual, abs(actual - target) < 0.036 {
+                self.remember(actual, for: output)
+            } else { self.message = L("Volume unconfirmed") }
+            self.restoredVolume = true
         }
     }
+    private var restoring = false
 
     private func remember(_ value: Float?, for output: AudioOutput) {
         guard data.preferences.remember, let value, volumes[output.id.uid] != value else { return }
@@ -232,12 +292,14 @@ final class Workspace: ObservableObject {
     func pause(_ minutes: Int) {
         pausedUntil = minutes > 0 ? Date().addingTimeInterval(Double(minutes * 60)) : nil
         previous = nil
+        updateDistance()
         recheck = minutes == 0
         log(minutes == 0 ? L("Resumed") : L("Paused"))
     }
 
     func wakeUp() {
         previous = nil
+        proximity.reset()
         recheck = data.preferences.wake
     }
 
@@ -275,14 +337,20 @@ final class Workspace: ObservableObject {
         data = DeskData()
         return
         #else
-        let stored = UserDefaults.standard.data(forKey: Self.key)
-        data = stored.flatMap { try? JSONDecoder().decode(DeskData.self, from: $0) } ?? DeskData()
+        let loaded = DeskStore.load(.standard)
+        data = loaded.0
+        if loaded.1 { message = L("Settings recovery used. Check profiles.") }
+        updateDistance()
+        controls.onManual = { [weak self] panel, sound in
+            if sound { self?.touchSound() } else { self?.touchLight(panel) }
+        }
         awake.allowLocked = data.allowLocked
         controls.$panels.sink { [weak self] panels in
             guard let self else { return }
             self.watchVolumes(panels)
             for panel in panels { panel.extended = !self.data.standard.contains(panel.deskKey) }
         }.store(in: &bindings)
+        controls.absoluteLink = { [weak self] in self?.data.preferences.absoluteLink == true }
         controls.linked = { [weak self] in self?.data.linked == true }
         configure()
         watchAudio()
@@ -292,7 +360,14 @@ final class Workspace: ObservableObject {
         NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didWakeNotification)
             .sink { [weak self] _ in Task { @MainActor in self?.wakeUp() } }.store(in: &bindings)
         awake.$locked.dropFirst().sink { [weak self] locked in
-            if locked { self?.meter.stop(); self?.previous = nil }
+            if locked {
+                self?.meter.stop()
+                self?.previous = nil
+                self?.applying?.cancel()
+                self?.switchingInput?.cancel()
+                self?.proximity.endPreview(ProximityOptions())
+            } else { self?.recheck = true }
+            Task { @MainActor in self?.updateDistance() }
         }.store(in: &bindings)
         installKeys()
         refreshInputs()
@@ -365,7 +440,8 @@ final class Workspace: ObservableObject {
         if muted != micMuted { micMuted = muted }
     }
 
-    func selectMic(_ mic: AudioOutput, mute: Bool? = nil) {
+    func selectMic(_ mic: AudioOutput, mute: Bool? = nil, manual: Bool = true) {
+        if manual { touchInput() }
         smartTask?.cancel()
         meter.stop()
         guard AudioOutputInfo.selectInput(mic) else { message = L("Microphone unavailable"); return }
@@ -375,17 +451,24 @@ final class Workspace: ObservableObject {
             guard !awake.locked else { return }
             refreshInputs()
             guard input?.id == mic.id else { message = L("Microphone unavailable"); return }
-            if let mute { setMic(mic, mute) }
+            if let mute { setMic(mic, mute, manual: false) }
         }
     }
 
-    func setMic(_ mic: AudioOutput, _ mute: Bool) {
+    private var muteRevision = 0
+    func setMic(_ mic: AudioOutput, _ mute: Bool, manual: Bool = true) {
+        if manual { touchInput() }
+        muteRevision += 1
+        let revision = muteRevision
         if !AudioOutputInfo.muteInput(mic, mute) { message = L("Microphone unavailable") }
         refreshInputs()
         Task {
             try? await Task.sleep(for: .milliseconds(250))
             refreshInputs()
-            if input?.id == mic.id && micMuted != mute { message = L("Microphone unavailable") }
+            guard revision == muteRevision else { return }
+            let confirmed = input?.id == mic.id && micMuted == mute
+            if !confirmed { message = L("Microphone unavailable") }
+            if manual { controls.hud.microphone(mic.name, muted: confirmed ? mute : nil) }
         }
     }
 
@@ -421,60 +504,169 @@ final class Workspace: ObservableObject {
             levelChanged(audio.level?.volume, output: output)
         }
         if let until = pausedUntil, until <= Date() { pause(0) }
+        if let expected, !switchingProfile, !modified, !partial {
+            modified = changed(expected, current: capture())
+        }
         if (panelVisible() && data.showSound && data.showMic) || (section == 4 && NSApp.isActive) { refreshInputs() }
-        guard pausedUntil == nil, data.automation, data.rules.contains(where: \.enabled), !awake.locked else {
+        guard (section == 2 && NSApp.isActive) || (pausedUntil == nil && data.automation && data.rules.contains(where: \.enabled) && !awake.locked) else {
             previous = nil
             return
         }
         let rules = data.rules.filter(\.enabled)
-        let events = Set(rules.flatMap(\.conditions).map(\.trigger))
+        let events = Set(data.rules.flatMap(\.conditions).map(\.trigger))
         var state = DeskSnapshot()
-        if events.contains(.process) || events.contains(.exit) {
+        if !events.isDisjoint(with: [.process, .exit, .alive, .stopped]) {
             guard let names = await Task.detached(priority: .utility, operation: { DeviceProbe.processes() }).value else { return }
             state.processes = names
         }
         let parts = Calendar.current.dateComponents([.hour,.minute,.weekday], from: Date())
         state.weekday = parts.weekday ?? 1
         state.minute = (parts.hour ?? 0) * 60 + (parts.minute ?? 0)
-        if events.contains(.app) || events.contains(.quit) {
+        if !events.isDisjoint(with: [.app, .quit, .running, .absent]) {
             state.apps = Set(NSWorkspace.shared.runningApplications.compactMap(\.bundleIdentifier))
         }
         if events.contains(.low) { state.charge = ActivitySample.charge }
-        if events.contains(.ac) || events.contains(.battery) || events.contains(.low) { state.ac = SessionLimit.pluggedIn }
+        if !events.isDisjoint(with: [.ac, .battery, .mains, .unplugged]) || events.contains(.low) { state.ac = SessionLimit.pluggedIn }
         state.displays = Set(controls.panels.map(\.deskKey))
         state.audio = Set(audio.devices.map { $0.id.uid })
+        snapshot = state
         guard !awake.locked, data.automation, pausedUntil == nil, data.rules.filter(\.enabled) == rules else { return }
         evaluate(state)
+    }
+
+    func touchLight(_ panel: Panel) {
+        manualLights.insert(panel.deskKey)
+        for i in stack.indices { stack[i].state.lights[panel.deskKey] = nil }
+        if expected?.lights[panel.deskKey] != nil { modified = true }
+    }
+    func touchSound() {
+        restoredVolume = true
+        manualSound = true
+        for i in stack.indices { stack[i].state.clearAudio() }
+        if expected?.output.isEmpty == false { modified = true }
+    }
+    func chooseOutput(_ out: AudioOutput) {
+        preferredTask?.cancel()
+        lastManual = Date()
+        manualOutput = true
+        touchSound()
+        Task {
+            for _ in 0..<35 where audio.pending != nil { try? await Task.sleep(for: .milliseconds(100)) }
+            guard !awake.locked, manualOutput else { return }
+            audio.select(out)
+        }
+    }
+    func touchInput() {
+        manualInput = true
+        switchingInput?.cancel()
+        smartTask?.cancel()
+        for i in stack.indices { stack[i].state.clearInput() }
+        if expected?.input.isEmpty == false { modified = true }
+    }
+
+    private func changed(_ p: DeskProfile, current: DeskProfile) -> Bool {
+        if p.changesAwake && p.awake != current.awake { return true }
+        if !p.output.isEmpty && (p.output != current.output || (p.muted != nil && p.muted != current.muted)
+            || (p.volume.map { abs($0 - (current.volume ?? -1)) > 0.036 } ?? false)) { return true }
+        if !p.input.isEmpty && (p.input != current.input || (p.micMuted != nil && p.micMuted != current.micMuted)) { return true }
+        return p.lights.contains { abs($0.value - (current.lights[$0.key] ?? -2)) > 0.036 }
+    }
+
+    private func restore(_ saved: Saved) {
+        let current = capture(), target = saved.target
+        var prior = saved.state
+        prior.lights = prior.lights.filter { key, _ in
+            guard let v = current.lights[key], let expected = target.lights[key] else { return false }
+            return abs(v - expected) < 0.036
+        }
+        if current.output != target.output { prior.clearAudio() }
+        if let v = target.volume, abs(v - (current.volume ?? -1)) > 0.036 { prior.volume = nil }
+        if let m = target.muted, m != current.muted { prior.muted = nil }
+        if current.input != target.input || (target.micMuted != nil && current.micMuted != target.micMuted) {
+            prior.clearInput()
+        }
+        if awake.revision != saved.awakeRevision { prior.leaveAwake = true }
+        if saved.deadline.map({ $0 <= Date() }) == true { prior.awake = nil }
+        prior.seconds = nil
+        apply(prior, automatic: true, end: saved.deadline, limit: saved.limit)
+        last = saved.highlighted
+        expected = data.profiles.first { $0.id == last }
+        log(L("Restored") + " · " + (expected?.name ?? L("Profile")))
+    }
+
+    private func endAutomation() {
+        held = []
+        activeRule = nil
+        if let saved = stack.first, !awake.locked { restore(saved) }
+        stack.removeAll()
     }
 
     func evaluate(_ state: DeskSnapshot) {
         guard !awake.locked, data.automation, pausedUntil == nil else { return }
         let rules = data.rules.filter(\.enabled)
-        let winner = DeskRule.winner(rules, previous: previous, current: state, recheck: recheck)
+        let candidates = DeskRule.contenders(rules, held: held, previous: previous, current: state, recheck: recheck)
+        let priorHeld = held
+        held = Set(candidates.filter { !$0.momentary }.map(\.id))
         previous = state
         recheck = false
-        var returnTo: Saved?
-        while let saved = stack.last, !rules.contains(saved.rule) || !saved.rule.matches(state) {
-            returnTo = stack.removeLast()
+        let winner = candidates.first
+        for skipped in candidates.dropFirst() where !priorHeld.contains(skipped.id) {
+            log((data.profiles.first { $0.id == skipped.profile }?.name ?? "") + " · " + L("Lower priority"))
         }
-        if let saved = returnTo, winner == nil || (stack.last?.rule.rank ?? -1) > (winner?.rank ?? -1) {
-            var prior = saved.state
-            if saved.deadline.map({ $0 <= Date() }) == true || !saved.limit.valid() { prior.awake = nil }
-            apply(prior, automatic: true, end: saved.deadline, limit: saved.limit)
-            last = saved.highlighted
-            log(L("Restored") + " · " + (data.profiles.first { $0.id == last }?.name ?? L("Profile")))
-        }
-        guard let rule = winner, let profile = data.profiles.first(where: { $0.id == rule.profile }) else { return }
-        if let top = stack.last, top.rule.rank > rule.rank { return }
-        if rule.restore == true {
-            if !stack.contains(where: { $0.rule.id == rule.id }) {
-                stack.append(returnTo.map { Saved(rule: rule, state: $0.state, highlighted: $0.highlighted,
-                                                  deadline: $0.deadline, limit: $0.limit) }
-                    ?? Saved(rule: rule, state: capture(), highlighted: last, deadline: awake.endDate, limit: awake.limit))
+        if let winner, activeRule == winner.id && !winner.momentary { return }
+        if let winner, winner.momentary && activeRule == winner.id { return }
+        activeRule = winner?.id
+        if let saved = stack.last, !held.contains(saved.rule.id) {
+            var undo = stack.removeLast()
+            while let older = stack.last, !held.contains(older.rule.id) {
+                undo = stack.removeLast()
             }
+            if winner == nil || winner?.id == stack.last?.rule.id {
+                restore(undo)
+                if !stack.isEmpty { stack[stack.count - 1].awakeRevision = awake.revision }
+                return
+            }
+            // Transfer the old baseline into the incoming operation (one hardware request).
+            stack.append(undo)
+        }
+        guard let rule = winner, let p = data.profiles.first(where: { $0.id == rule.profile }) else { return }
+        var plan = p
+        var baseline = capture()
+        var highlighted = last
+        var deadline = awake.endDate
+        var limit = awake.limit
+        if let old = stack.last, !held.contains(old.rule.id) {
+            stack.removeLast()
+            for (key, v) in old.state.lights where abs((baseline.lights[key] ?? -2) - (old.target.lights[key] ?? 2)) < 0.036 {
+                baseline.lights[key] = v
+                if plan.lights[key] == nil { plan.lights[key] = v }
+            }
+            if !old.state.output.isEmpty && baseline.output == old.target.output {
+                baseline.output = old.state.output
+                baseline.volume = old.state.volume
+                baseline.muted = old.state.muted
+                if plan.output.isEmpty { plan.output = baseline.output; plan.volume = baseline.volume; plan.muted = baseline.muted }
+            }
+            if !old.state.input.isEmpty && baseline.input == old.target.input {
+                baseline.input = old.state.input
+                baseline.micMuted = old.state.micMuted
+                if plan.input.isEmpty { plan.input = baseline.input; plan.micMuted = baseline.micMuted }
+            }
+            if old.state.changesAwake && awake.revision == old.awakeRevision {
+                deadline = old.deadline
+                limit = old.limit
+                baseline.awake = old.deadline.map { $0 <= Date() } == true ? nil : old.state.awake
+                if !p.changesAwake { plan.leaveAwake = false; plan.awake = baseline.awake; plan.duration = old.state.duration }
+            }
+            highlighted = old.highlighted
+        }
+        if rule.reversible {
+            stack.append(Saved(rule: rule, state: p.previousValues(in: baseline), target: p,
+                               awakeRevision: awake.revision, highlighted: highlighted, deadline: deadline, limit: limit))
         } else { stack.removeAll() }
-        log(profile.name + " · " + L(rule.trigger.rawValue) + " · " + String(rule.rank))
-        apply(profile, automatic: true)
+        log(p.name + " · " + rule.conditions.filter { $0.matches(state) }.map { L($0.trigger.rawValue) }.joined(separator: ", ") + " · " + String(rule.rank))
+        apply(plan, automatic: true, end: p.changesAwake ? nil : deadline, limit: p.changesAwake ? .none : limit)
+        if !stack.isEmpty { stack[stack.count - 1].awakeRevision = awake.revision }
     }
 
     func capture() -> DeskProfile {
@@ -494,9 +686,9 @@ final class Workspace: ObservableObject {
         p.micMuted = micMuted
         if awake.active {
             p.awake = awake.mode
-            // A PID or a download is session-specific. Never turn it into an unlimited profile.
-            p.duration = awake.limit == .none && !(awake.timed && awake.interval == .indefinitely)
-                ? (awake.interval ?? .indefinitely) : .hour
+            p.duration = awake.interval ?? .indefinitely
+            if let end = awake.endDate { p.seconds = max(1, Int(end.timeIntervalSinceNow.rounded())) }
+            if awake.limit != .none { p.leaveAwake = true }
         }
         return p
     }
@@ -505,74 +697,179 @@ final class Workspace: ObservableObject {
         guard !awake.locked else { return }
         switchingInput?.cancel()
         applying?.cancel()
-        if !automatic { stack.removeAll() }
+        if !automatic {
+            stack.removeAll()
+            lastManual = Date()
+        }
+        request = UUID()
+        let token = request
         preferredTask?.cancel()
-        if !p.input.isEmpty { smartTask?.cancel() }
+        smartTask?.cancel()
+        manualInput = false
+        manualOutput = false
+        manualSound = false
+        manualLights = []
         switchingProfile = true
+        partial = false
+        modified = false
+        expected = p
         profileInput = p.input.isEmpty ? nil : p.input
         profileOutput = p.volume == nil ? nil : p.output
         last = p.id
         message = ""
-        if let mode = p.awake {
-            awake.start(limit == .none ? p.duration : .indefinitely, mode: mode, limit: limit, until: end)
-        } else { awake.stop() }
+        if p.changesAwake {
+            if let mode = p.awake {
+                let until = end ?? p.seconds.map { Date().addingTimeInterval(Double($0)) }
+                awake.start(limit == .none ? p.duration : .indefinitely, mode: mode, limit: limit, until: until)
+                if awake.error != nil || awake.mode != mode || !awake.active { problem(L("Keep Awake")) }
+            } else {
+                awake.stop()
+                if awake.active { problem(L("Keep Awake")) }
+            }
+        }
         applying = Task {
             defer {
-                if !Task.isCancelled {
+                if token == request {
                     profileInput = nil
                     profileOutput = nil
                     switchingProfile = false
+                    if !Task.isCancelled {
+                        if partial { log(p.name + " · " + L("Partially applied") + " · " + message) }
+                        else if !p.lights.isEmpty || !p.output.isEmpty || !p.input.isEmpty { log(p.name + " · " + L("Applied")) }
+                    }
                 }
             }
-            var pending = p.lights.filter { entry in controls.panels.contains { $0.deskKey == entry.key } }
-            if pending.count != p.lights.count { message = L("Some devices are unavailable") }
-            for _ in 0..<30 {
-                guard !Task.isCancelled, !awake.locked else { return }
-                let panels = controls.panels
-                for item in panels where item.route != .probing {
-                    let key = item.deskKey
-                    guard let value = pending[key], panels.filter({ $0.deskKey == key }).count == 1 else { continue }
-                    item.setLight(value)
-                    pending[key] = nil
-                }
-                if pending.isEmpty { break }
-                try? await Task.sleep(for: .milliseconds(100))
-            }
-            if !pending.isEmpty { message = L("Some devices are unavailable") }
             guard !Task.isCancelled, !awake.locked else { return }
-            if !p.output.isEmpty { await applyOutput(p, automatic: automatic) }
-            guard !Task.isCancelled, !awake.locked else { return }
-            if !p.input.isEmpty {
-                refreshInputs()
-                if let mic = inputs.first(where: { $0.id.uid == p.input }) {
-                    if input?.id != mic.id { selectMic(mic, mute: p.micMuted) }
-                    else if let mute = p.micMuted, micMuted != mute { setMic(mic, mute) }
-                } else { message = L("Some devices are unavailable") }
-            }
+            // Independent readiness: a sleeping display must not delay audio or mute.
+            async let video: Void = applyLights(p)
+            async let output: Void = applyOutput(p, automatic: automatic)
+            await applyInput(p, automatic: automatic)
+            _ = await (video, output)
         }
     }
 
-    private func applyOutput(_ p: DeskProfile, automatic: Bool) async {
-        let switched = audio.current?.id.uid != p.output
-        guard !p.output.isEmpty else { return }
-        audio.refresh()
-        guard let out = audio.devices.first(where: { $0.id.uid == p.output }) else {
-            message = L("Some devices are unavailable"); return
-        }
-        audio.select(out)
-        for _ in 0..<34 where audio.pending != nil {
-            try? await Task.sleep(for: .milliseconds(100))
-            guard !Task.isCancelled else { return }
-        }
-        guard !awake.locked, !Task.isCancelled, audio.canControl(out) else { return }
-        if let index = out.displayIndex(in: controls.panels.map(\.name)) {
-            if let v = p.volume { controls.panels[index].setSound(v) }
-        } else {
-            if let v = p.volume {
-                let cap = data.preferences.safe && (switched || automatic) && (out.transport == .bluetooth || out.transport == .headphones)
-                audio.setVolume(cap ? min(v, Float(data.preferences.cap) / 100) : v, for: out)
+    private func problem(_ detail: String) {
+        partial = true
+        message = message.isEmpty ? detail : message + " · " + detail
+    }
+
+    private func applyLights(_ p: DeskProfile) async {
+        var pending = p.lights
+        var sent = [String: ObjectIdentifier]()
+        for step in 0..<76 {
+            guard !Task.isCancelled, !awake.locked else { return }
+            let panels = controls.panels
+            for (key, target) in pending {
+                if manualLights.contains(key) { pending[key] = nil; continue }
+                let matches = panels.filter { $0.deskKey == key }
+                guard matches.count == 1, let panel = matches.first, panel.route != .probing else { continue }
+                if panel.route == .dim && step < 70 { continue }
+                guard target >= panel.floor else {
+                    pending[key] = nil
+                    problem(panel.name + " · " + L("Extra Dim"))
+                    continue
+                }
+                if sent[key] != ObjectIdentifier(panel) {
+                    panel.setLight(target)
+                    sent[key] = ObjectIdentifier(panel)
+                }
+                if panel.lightSettled && abs(panel.brightness - target) < 0.036 { pending[key] = nil }
             }
-            if let mute = p.muted, let actual = audio.level?.muted, mute != actual { audio.toggleMute(for: out) }
+            if pending.isEmpty { return }
+            try? await Task.sleep(for: .milliseconds(200))
         }
+        if !Task.isCancelled { problem(L("Some devices are unavailable") + " · " + L("Brightness")) }
+    }
+
+    private func applyInput(_ p: DeskProfile, automatic: Bool) async {
+        guard !p.input.isEmpty else { return }
+        var selected = false
+        for _ in 0..<60 {
+            guard !Task.isCancelled, !awake.locked, !manualInput else { return }
+            refreshInputs()
+            if let mic = inputs.first(where: { $0.id.uid == p.input }) {
+                if input?.id == mic.id {
+                    guard let mute = p.micMuted, micMuted != mute else { return }
+                    guard mute || !automatic || p.allowUnmute == true, micMuted != nil else {
+                        problem(L("Microphone unchanged")); return
+                    }
+                    setMic(mic, mute, manual: false)
+                    try? await Task.sleep(for: .milliseconds(350))
+                    guard !Task.isCancelled, !manualInput else { return }
+                    refreshInputs()
+                    if input?.id != mic.id || micMuted != mute { problem(L("Microphone unavailable")) }
+                    return
+                }
+                if !selected {
+                    if automatic && micMuted == true && AudioOutputInfo.inputMuted(mic) != true && p.allowUnmute != true {
+                        problem(L("Microphone unchanged")); return
+                    }
+                    meter.stop()
+                    selected = AudioOutputInfo.selectInput(mic)
+                    if !selected { break }
+                }
+            }
+            try? await Task.sleep(for: .milliseconds(200))
+        }
+        if !Task.isCancelled { problem(L("Microphone unavailable")) }
+    }
+
+    private func applyOutput(_ p: DeskProfile, automatic: Bool) async {
+        guard !p.output.isEmpty else { return }
+        let switched = audio.current?.id.uid != p.output
+        var requested = false
+        for i in 0..<76 {
+            guard !Task.isCancelled, !awake.locked, !manualOutput else { return }
+            if i % 5 == 0 { audio.refresh() }
+            if audio.pending == nil, let out = audio.devices.first(where: { $0.id.uid == p.output }) {
+                if !requested {
+                    requested = true
+                    audio.select(out)
+                }
+                guard audio.canControl(out) || audio.pending != nil else { break }
+                if audio.canControl(out) {
+                    if manualSound { return }
+                    if out.transport.isDisplay {
+                        if p.volume == nil { return }
+                        if let index = out.displayIndex(in: controls.panels.map(\.name)), let v = p.volume {
+                            let panel = controls.panels[index]
+                            if !panel.checkingSound && panel.volume != nil {
+                                panel.setSound(v)
+                                for _ in 0..<30 where !panel.soundSettled {
+                                    try? await Task.sleep(for: .milliseconds(100))
+                                    guard !Task.isCancelled, !manualSound, !awake.locked else { return }
+                                }
+                                if !panel.soundSettled || abs((panel.volume ?? -1) - v) > 0.036 { problem(L("Volume unconfirmed")) }
+                                return
+                            }
+                        }
+                    } else if audio.level != nil || (p.volume == nil && p.muted == nil) {
+                        if let v = p.volume {
+                            let cap = data.preferences.limit(for: p.output, headphones: out.transport == .bluetooth || out.transport == .headphones)
+                            let target = (switched || automatic) ? min(v, cap) : v
+                            expected?.volume = target
+                            if !stack.isEmpty && stack.last?.target.id == p.id { stack[stack.count - 1].target.volume = target }
+                            audio.setVolume(target, for: out)
+                            try? await Task.sleep(for: .milliseconds(300))
+                            guard !Task.isCancelled, !manualSound, !awake.locked else { return }
+                            audio.refresh()
+                            if !audio.canControl(out) || abs((audio.level?.volume ?? -1) - target) > 0.036 {
+                                problem(L("Volume unconfirmed"))
+                            } else { remember(target, for: out) }
+                        }
+                        if let mute = p.muted, mute != audio.level?.muted, audio.canControl(out) {
+                            audio.toggleMute(for: out)
+                            try? await Task.sleep(for: .milliseconds(300))
+                            guard !Task.isCancelled, !manualSound else { return }
+                            audio.refresh()
+                            if !audio.canControl(out) || audio.level?.muted != mute { problem(L("The device did not confirm mute.")) }
+                        }
+                        return
+                    }
+                }
+            }
+            try? await Task.sleep(for: .milliseconds(200))
+        }
+        if !Task.isCancelled { problem(L("Audio output") + " · " + L("Unconfirmed")) }
     }
 }

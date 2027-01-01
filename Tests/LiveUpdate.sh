@@ -9,6 +9,7 @@ mkdir -p "$HOME" "$TEST_APPS" "$work/staged"
 baseline=${2:-0.5.0}
 case "$baseline" in
     0.5.0) digest=735affa3648741a523985f21c6c26cf0d035e1976b722220352618a37ced2ba8 ;;
+    0.6.0) digest=b01a5923f502e44cd51501455c82c5cd4af955819a1401bf50e8e52cadb94a49 ;;
     0.5.1) digest=725c6a12e15a64a6accb4e70b745cc0b3a4d3e7d70711382f5b7c4f9590436e5 ;;
     *) exit 2 ;;
 esac

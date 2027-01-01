@@ -51,6 +51,25 @@ final class Updater: ObservableObject {
     private var restart = false
     private let defaults = UserDefaults.standard
     private var next = Date.distantPast
+    private var generation = 0
+    var lastSuccess: Date? { defaults.object(forKey: "releaseCheck") as? Date }
+    func discard() {
+        generation += 1
+        if let prepared { try? FileManager.default.removeItem(at: prepared) }
+        prepared = nil
+        ready = false
+        status = available.map { L("Available") + " " + $0.version } ?? ""
+    }
+
+    private func failure(_ error: Error) {
+        next = Date().addingTimeInterval(900)
+        defaults.set(next, forKey: "retryUpdate")
+        switch (error as? URLError)?.code {
+        case .noPermissionsToReadFile: status = L("Check installation in Applications")
+        case .cannotDecodeContentData, .cannotParseResponse: status = L("Package verification failed")
+        default: status = L("Update failed. Retry in 15 minutes.")
+        }
+    }
     private let endpoint = URL(string: "https://api.github.com/repos/MNeroba/TwinDial/releases/latest")!
 
     // Inject only the release metadata transport in the live test. Package URLs,
@@ -64,6 +83,10 @@ final class Updater: ObservableObject {
 
     func scheduled(install: Bool) {
         guard !busy, !ready, Date() >= next else { return }
+        if let retry = defaults.object(forKey: "retryUpdate") as? Date {
+            if retry <= Date() || retry.timeIntervalSinceNow > 900 { check(install: install) }
+            return
+        }
         next = Date().addingTimeInterval(3600)
         if let last = defaults.object(forKey: "releaseCheck") as? Date,
            (0..<86400).contains(Date().timeIntervalSince(last)) { return }
@@ -73,6 +96,7 @@ final class Updater: ObservableObject {
     func check(install: Bool = false) {
         guard !busy, !ready else { return }
         busy = true
+        let token = generation
         status = L("Checking…")
         Task {
             defer { busy = false }
@@ -82,24 +106,29 @@ final class Updater: ObservableObject {
                 let (data, response) = try await lookup(request)
                 guard (response as? HTTPURLResponse)?.statusCode == 200, response.url == endpoint else { throw URLError(.badServerResponse) }
                 let release = try JSONDecoder().decode(ReleaseInfo.self, from: data)
-                defaults.set(Date(), forKey: "releaseCheck")
+                guard token == generation else { return }
                 available = release.newer(than: version) ? release : nil
                 status = available == nil ? L("Up to date") : L("Available") + " " + release.version
                 if install, let available { try await stage(available) }
-            } catch { status = L("Update failed. Use GitHub Releases.") }
+                if token != generation { discard(); return }
+                defaults.removeObject(forKey: "retryUpdate")
+                defaults.set(Date(), forKey: "releaseCheck")
+            } catch { failure(error) }
         }
     }
 
     func install() {
         guard !busy, let available else { return }
+        let token = generation
         busy = true
         Task {
             defer { busy = false }
             do {
                 if !ready { try await stage(available) }
+                guard generation == token else { discard(); return }
                 restart = true
                 NSApp.terminate(nil)
-            } catch { status = L("Update failed. Use GitHub Releases.") }
+            } catch { failure(error) }
         }
     }
 
@@ -107,6 +136,9 @@ final class Updater: ObservableObject {
         let app = Bundle.main.bundleURL
         guard let asset = release.package, let url = URL(string: asset.browser_download_url),
               app.path == "/Applications/TwinDial.app",
+              let attrs = try? FileManager.default.attributesOfItem(atPath: app.path),
+              attrs[.type] as? FileAttributeType == .typeDirectory,
+              (attrs[.ownerAccountID] as? NSNumber)?.uint32Value == getuid(),
               FileManager.default.isWritableFile(atPath: "/Applications") else { throw URLError(.noPermissionsToReadFile) }
         status = L("Downloading…")
         let (bytes, response) = try await URLSession.shared.data(from: url)
