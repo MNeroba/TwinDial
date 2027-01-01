@@ -119,7 +119,9 @@ enum AudioOutputInfo {
         return device(id)
     }
 
-    static func outputs() -> [AudioOutput] {
+    static func outputs() -> [AudioOutput] { deviceList(available) }
+
+    private static func deviceList(_ resolve: (AudioDeviceID) -> AudioOutput?) -> [AudioOutput] {
         var key = devices
         let stride = UInt32(MemoryLayout<AudioDeviceID>.stride)
         // The device list may grow between the two HAL calls.
@@ -129,7 +131,7 @@ enum AudioOutputInfo {
                   bytes > 0, bytes % stride == 0 else { return [] }
             var ids = [AudioDeviceID](repeating: 0, count: Int(bytes / stride))
             guard AudioObjectGetPropertyData(system, &key, 0, nil, &bytes, &ids) == noErr else { continue }
-            return ids.prefix(Int(bytes / stride)).compactMap(available)
+            return ids.prefix(Int(bytes / stride)).compactMap(resolve)
         }
         return []
     }
@@ -166,5 +168,34 @@ enum AudioOutputInfo {
     static func setMuted(_ muted: Bool, for output: AudioOutput) -> Bool {
         guard !output.transport.isDisplay, currentDefaultOutput()?.id == output.id else { return false }
         return write(muted ? 1 : 0, to: output.id.object, mute)
+    }
+}
+
+extension AudioOutputInfo {
+    static let defaultInput = address(kAudioHardwarePropertyDefaultInputDevice)
+    static let micMute = Address(mSelector: kAudioDevicePropertyMute, mScope: kAudioDevicePropertyScopeInput,
+                                 mElement: kAudioObjectPropertyElementMain)
+    static func input() -> AudioOutput? { word(system, defaultInput).flatMap(device) }
+    static func inputs() -> [AudioOutput] {
+        let key = Address(mSelector: kAudioDevicePropertyDeviceCanBeDefaultDevice,
+                          mScope: kAudioDevicePropertyScopeInput, mElement: kAudioObjectPropertyElementMain)
+        return deviceList { id in
+            guard eligible(alive: word(id, address(kAudioDevicePropertyDeviceIsAlive)),
+                           hidden: word(id, address(kAudioDevicePropertyIsHidden)),
+                           canBeDefault: word(id, key)) else { return nil }
+            return device(id)
+        }
+    }
+    static func selectInput(_ mic: AudioOutput) -> Bool {
+        guard inputs().contains(where: { $0.id == mic.id }) else { return false }
+        return write(mic.id.object, to: system, defaultInput)
+    }
+    static func inputMuted(_ mic: AudioOutput) -> Bool? {
+        guard device(mic.id.object)?.id == mic.id, writable(mic.id.object, micMute) else { return nil }
+        return word(mic.id.object, micMute).map { $0 != 0 }
+    }
+    static func muteInput(_ mic: AudioOutput, _ muted: Bool) -> Bool {
+        guard input()?.id == mic.id, inputMuted(mic) != nil else { return false }
+        return write(muted ? 1 : 0, to: mic.id.object, micMute)
     }
 }

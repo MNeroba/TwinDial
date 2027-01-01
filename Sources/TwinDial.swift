@@ -141,12 +141,16 @@ final class Controls: NSObject, ObservableObject {
         login = SMAppService.mainApp.status == .enabled
     }
 
+    var linked: () -> Bool = { false }
     func handle(_ action: MediaKeyAction, fine: Bool) -> Bool {
         let step = action.signedDelta(fineStep: fine)
         if action.isBrightness {
             let mouse = NSEvent.mouseLocation
             guard let panel = panels.first(where: { $0.screen?.frame.contains(mouse) == true }) else { return false }
             panel.adjust(step, feedback: hud.begin(.brightness, name: panel.name, display: panel.id))
+            if linked() {
+                for other in panels where other !== panel { other.adjust(step) }
+            }
         } else {
             guard let current = AudioOutputInfo.currentDefaultOutput(),
                   let index = current.displayIndex(in: panels.map(\.name)),
@@ -164,11 +168,13 @@ final class Controls: NSObject, ObservableObject {
 final class MenuBarController: NSObject, NSApplicationDelegate {
     private let controls = Controls()
     private let awake = KeepAwake()
+    private lazy var desk = Workspace(controls, awake)
     private let panel = NSPopover()
     private var item: NSStatusItem?
     private var observation: AnyCancellable?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        _ = desk
         let status = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         item = status
         guard let button = status.button else { return }
@@ -186,6 +192,10 @@ final class MenuBarController: NSObject, NSApplicationDelegate {
         }
     }
 
+    func applicationWillTerminate(_ notification: Notification) {
+        desk.updates.onQuit(automatic: desk.data.automaticInstall && desk.data.automaticChecks)
+    }
+
     @objc private func clicked(_ button: NSStatusBarButton) {
         if NSApp.currentEvent?.type == .rightMouseUp {
             awake.toggle()
@@ -195,6 +205,7 @@ final class MenuBarController: NSObject, NSApplicationDelegate {
             panel.performClose(nil)
         } else {
             controls.opened()
+            desk.opened()
             NSApp.activate()
             panel.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
             panel.contentViewController?.view.window?.makeKey()

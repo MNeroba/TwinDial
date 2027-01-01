@@ -9,3 +9,5 @@ swiftc -parse-as-library -swift-version 6 -module-cache-path .build/cache Source
 swiftc -parse-as-library -swift-version 6 -module-cache-path .build/cache Sources/Language.swift Sources/{AudioOutputInfo,AudioOutputs,Policy}.swift Tests/Audio.swift -o .build/audio-tests
 .build/audio-tests
 bash Tests/Installer.sh
+swiftc -parse-as-library -swift-version 6 -module-cache-path .build/cache Sources/{Profiles,KeepAwake,Language,Updater}.swift Tests/Workspace.swift -o .build/desk-tests
+.build/desk-tests
