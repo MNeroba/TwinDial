@@ -63,6 +63,9 @@ struct WorkspaceTests {
         late.minute = 100
         night.extra = [RuleCondition(trigger: .audio, value: "headphones")]
         precondition(!night.matches(late))
+        late.audio = ["headphones"]
+        precondition(night.matches(late), "All conditions follow the overnight start day")
+        late.audio = []
         night.any = true
         precondition(night.matches(late))
         var critical = DeskRule(profile: p.id, trigger: .low, value: "20")

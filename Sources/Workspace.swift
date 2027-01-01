@@ -65,6 +65,7 @@ final class Workspace: ObservableObject {
             if !data.allowLocked && awake.locked { awake.stop() }
             if oldValue.options != data.options {
                 configure()
+                if !oldValue.preferences.remember && data.preferences.remember { rememberCurrentLevel() }
                 if oldValue.preferences.muteKey != data.preferences.muteKey { bindKeys() }
                 if (!oldValue.preferences.notify && data.preferences.notify) ||
                     (!oldValue.preferences.lowAlert && data.preferences.lowAlert) { Notices.authorize() }
@@ -128,10 +129,18 @@ final class Workspace: ObservableObject {
         }
     }
 
+    private func rememberCurrentLevel() {
+        guard let output = audio.current else { return }
+        if let index = output.displayIndex(in: controls.panels.map(\.name)) {
+            remember(controls.panels[index].volume, for: output)
+        } else { remember(audio.level?.volume, for: output) }
+    }
+
     private func watchAudio() {
         names = Set(audio.devices.map { $0.id.uid })
         lastOutput = audio.current?.id
         restoredVolume = true
+        rememberCurrentLevel()
         audio.$devices.dropFirst().sink { [weak self] devices in
             guard let self else { return }
             let next = Set(devices.map { $0.id.uid })
@@ -435,6 +444,12 @@ final class Workspace: ObservableObject {
         state.displays = Set(controls.panels.map(\.deskKey))
         state.audio = Set(audio.devices.map { $0.id.uid })
         guard !awake.locked, data.automation, pausedUntil == nil, data.rules.filter(\.enabled) == rules else { return }
+        evaluate(state)
+    }
+
+    func evaluate(_ state: DeskSnapshot) {
+        guard !awake.locked, data.automation, pausedUntil == nil else { return }
+        let rules = data.rules.filter(\.enabled)
         let winner = DeskRule.winner(rules, previous: previous, current: state, recheck: recheck)
         previous = state
         recheck = false
@@ -442,7 +457,7 @@ final class Workspace: ObservableObject {
         while let saved = stack.last, !rules.contains(saved.rule) || !saved.rule.matches(state) {
             returnTo = stack.removeLast()
         }
-        if let saved = returnTo {
+        if let saved = returnTo, winner == nil || (stack.last?.rule.rank ?? -1) > (winner?.rank ?? -1) {
             var prior = saved.state
             if saved.deadline.map({ $0 <= Date() }) == true || !saved.limit.valid() { prior.awake = nil }
             apply(prior, automatic: true, end: saved.deadline, limit: saved.limit)
@@ -498,7 +513,9 @@ final class Workspace: ObservableObject {
         profileOutput = p.volume == nil ? nil : p.output
         last = p.id
         message = ""
-        if let mode = p.awake { awake.start(limit == .none ? p.duration : .indefinitely, mode: mode, limit: limit, until: end) } else { awake.stop() }
+        if let mode = p.awake {
+            awake.start(limit == .none ? p.duration : .indefinitely, mode: mode, limit: limit, until: end)
+        } else { awake.stop() }
         applying = Task {
             defer {
                 if !Task.isCancelled {
@@ -523,7 +540,7 @@ final class Workspace: ObservableObject {
             }
             if !pending.isEmpty { message = L("Some devices are unavailable") }
             guard !Task.isCancelled, !awake.locked else { return }
-            if !p.output.isEmpty { await applyOutput(p, lastAuto: automatic) }
+            if !p.output.isEmpty { await applyOutput(p, automatic: automatic) }
             guard !Task.isCancelled, !awake.locked else { return }
             if !p.input.isEmpty {
                 refreshInputs()
@@ -535,7 +552,7 @@ final class Workspace: ObservableObject {
         }
     }
 
-    private func applyOutput(_ p: DeskProfile, lastAuto: Bool) async {
+    private func applyOutput(_ p: DeskProfile, automatic: Bool) async {
         let switched = audio.current?.id.uid != p.output
         guard !p.output.isEmpty else { return }
         audio.refresh()
@@ -552,7 +569,7 @@ final class Workspace: ObservableObject {
             if let v = p.volume { controls.panels[index].setSound(v) }
         } else {
             if let v = p.volume {
-                let cap = data.preferences.safe && (switched || lastAuto) && (out.transport == .bluetooth || out.transport == .headphones)
+                let cap = data.preferences.safe && (switched || automatic) && (out.transport == .bluetooth || out.transport == .headphones)
                 audio.setVolume(cap ? min(v, Float(data.preferences.cap) / 100) : v, for: out)
             }
             if let mute = p.muted, let actual = audio.level?.muted, mute != actual { audio.toggleMute(for: out) }

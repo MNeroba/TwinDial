@@ -42,7 +42,7 @@ struct DeskRule: Identifiable, Codable, Equatable {
     var endMinute: Int?
 
     var first: RuleCondition {
-        get { RuleCondition(trigger: trigger, minute: minute, end: endMinute ?? 1020, value: value, label: label) }
+        get { RuleCondition(id: id, trigger: trigger, minute: minute, end: endMinute ?? 1020, value: value, label: label) }
         set {
             trigger = newValue.trigger
             minute = newValue.minute
@@ -56,8 +56,12 @@ struct DeskRule: Identifiable, Codable, Equatable {
 
     func matches(_ s: DeskSnapshot) -> Bool {
         guard enabled else { return false }
-        let active = conditions.map { $0.matches(s, days: days) }
-        return any == true ? active.contains(true) : !active.contains(false)
+        let items = conditions
+        if any == true { return items.contains { $0.matches(s, days: days) } }
+        // A Friday 22:00–06:00 shift stays Friday for all its conditions after midnight.
+        let overnight = items.contains { $0.trigger == .window && $0.end < $0.minute && s.minute < $0.end }
+        let day = overnight ? (s.weekday + 5) % 7 + 1 : s.weekday
+        return (days?.contains(day) ?? true) && items.allSatisfy { $0.matches(s) }
     }
 
     func fires(previous: DeskSnapshot, current: DeskSnapshot) -> Bool {
@@ -72,7 +76,7 @@ struct DeskRule: Identifiable, Codable, Equatable {
             // Legacy disconnect/quit rules are edges, not an instruction to apply every time
             // the Mac wakes without that device. Ranges and positive states can be resumed.
             let resume = recheck && rule.conditions.contains {
-                $0.resumable && $0.matches(current, days: rule.days)
+                $0.resumable && $0.matches(current, days: rule.any == true ? rule.days : nil)
             }
             guard (entered || resume), rule.rank > (best?.rank ?? Int.min) else { continue }
             best = rule

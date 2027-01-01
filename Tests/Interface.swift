@@ -53,5 +53,31 @@ struct InterfaceTests {
             print("Interface \(code): regular \(regular), compact \(compact), collapsed \(folded)")
         }
         print("Interface checks passed")
+        controls.panels = []
+        var work = DeskProfile(name: "Work")
+        work.awake = .system
+        work.duration = .hour
+        let trigger = DeskRule(profile: work.id, trigger: .app, value: "test", restore: true)
+        desk.data = DeskData(profiles: [work], rules: [trigger])
+        let idle = DeskSnapshot()
+        var running = idle
+        running.apps = ["test"]
+        desk.evaluate(idle)
+        desk.evaluate(running)
+        precondition(awake.active && awake.mode == .system && desk.last == work.id)
+        desk.evaluate(running)
+        precondition(desk.history.count == 1, "Do not repeat a held condition")
+        desk.evaluate(idle)
+        precondition(!awake.active && desk.last == nil, "Restore inactive Keep Awake")
+        desk.pause(30)
+        desk.evaluate(running)
+        precondition(!awake.active)
+        desk.pause(0)
+        desk.evaluate(running)
+        precondition(awake.active)
+        desk.apply(profile)
+        desk.evaluate(idle)
+        precondition(desk.last == profile.id, "Manual profile cancels restore")
+        print("Automation lifecycle checks passed")
     }
 }

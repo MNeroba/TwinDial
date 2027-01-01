@@ -28,9 +28,11 @@ struct ActivitySample: Sendable {
         } else {
             var count = mach_msg_type_number_t(MemoryLayout<host_cpu_load_info_data_t>.size / MemoryLayout<integer_t>.size)
             let capacity = Int(count)
+            let host = mach_host_self()
+            defer { _ = mach_port_deallocate(mach_task_self_, host) }
             let status = withUnsafeMutablePointer(to: &cpu) { ptr in
                 ptr.withMemoryRebound(to: integer_t.self, capacity: capacity) {
-                    host_statistics(mach_host_self(), HOST_CPU_LOAD_INFO, $0, &count)
+                    host_statistics(host, HOST_CPU_LOAD_INFO, $0, &count)
                 }
             }
             guard status == KERN_SUCCESS else { return nil }
