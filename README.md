@@ -14,93 +14,24 @@
 <p align="center">
   <strong><a href="https://github.com/MNeroba/TwinDial/releases/download/v0.5.0/TwinDial-0.5.0-macos-arm64.dmg">Download TwinDial 0.5.0 · DMG</a></strong> ·
   <a href="https://github.com/MNeroba/TwinDial/releases/tag/v0.5.0">Release notes &amp; checksum</a> ·
-  <a href="#new-in-050">What’s new</a> ·
+  <a href="#profiles">Profiles</a> ·
+  <a href="#automation">Automation</a> ·
   <a href="#install">Install</a> ·
   <a href="#architecture">Architecture</a> ·
   <a href="#troubleshooting">Troubleshooting</a>
 </p>
 
-**TwinDial** puts one volume slider for your active audio output and a brightness slider for each external monitor in the macOS menu bar. Move the pointer to the screen you want to dim. The volume keys still follow the device playing your audio.
+**TwinDial** controls external monitor brightness, sound, microphone input and sleep from the macOS menu bar. Save your setup as a profile, then switch with a click, a keyboard shortcut or an automation rule.
 
 <p align="center">
-  <a href="Assets/Readme/controls.png"><img src="Assets/Readme/controls.png" width="38%" alt="TwinDial showing X27U sound, separate Acer and Dell brightness sliders and Keep Awake"></a>
-  &nbsp;
-  <a href="Assets/Readme/outputs.png"><img src="Assets/Readme/outputs.png" width="57%" alt="Sound menu with X27U checked, Dell, USB devices, MacBook Pro speakers and the AirPlay settings shortcut"></a>
+  <a href="Assets/Readme/v0.5.0/general.png"><img src="Assets/Readme/v0.5.0/general.png" width="100%" alt="TwinDial 0.5.0 preview with two monitor sliders, headphone volume, microphone selection, Keep Awake modes and General settings"></a>
 </p>
 
-<p align="center"><sub>TwinDial 0.4.0 · Build 10 · Click the device name in Sound to switch outputs.</sub></p>
-
-## New in 0.5.0
-
-- **Extra Dim** extends the brightness slider to −90%. Zero is the monitor’s hardware minimum. Below zero TwinDial adds a click-through black shade. This does not turn off a display or reduce backlight power below its hardware minimum. A display with only software controls keeps the original 0–100% slider. Use the monitor’s **…** menu to disable Extra Dim or reset to 50%.
-- The **link** icon couples brightness sliders. A drag sets a common level. Brightness keys move each display by a relative step. Applying a profile always uses individual saved values.
-- Expand **Microphone** to select a system input. The mute button appears when Core Audio exposes a writable mute control. Calls using an explicitly selected input may ignore system settings. Bluetooth battery readings appear when the Mac reports them for the selected device by name. Some devices or versions of macOS omit individual readings.
-- Open the gear to show or hide controls and select **English**, **Русский**, **Latviešu** or the system language. English is the fallback.
-
-### Profiles and automation
-
-1. Set the desired monitor levels, audio output, microphone and Keep Awake mode.
-2. Open **Settings → Profiles → Save current setup**. Give the profile a name, edit levels and optionally assign ⌥⌘1–9. Uncheck a display or choose **Unchanged** to leave that control alone. Profiles store device identifiers locally. A missing or ambiguous display is skipped. The highlighted profile is the last one applied.
-3. In **Automation**, choose **Add rule**, a saved profile and a trigger. Select an attached device, a running app, an exact executable name, a daily local time or an AC power event. To respond to a dock, choose a display on that dock. Create a separate disconnection or quit rule to switch back.
-4. To schedule sleep prevention, save a profile with **Mac only** and a timer, then use a daily rule. To end at a specific time, schedule another profile with Keep Awake off.
-
-Rules check transitions approximately every five seconds while unlocked. The first matching rule wins. Startup, editing rules and unlocking establish a baseline. Missed events are not replayed. Very short processes can fall between checks. A profile stores a timer preset, with an editable one-hour default for a captured one-off deadline or conditional session.
-
-### Updates
-
-The built-in updater checks the latest stable GitHub release once per day by default. Turn off **Settings → Updates → Check daily** for manual checks only. Automatic installation at normal app exit is off by default. Choose **Install and restart** to update immediately. Updates require a writable, user-owned copy at `/Applications/TwinDial.app`. A temporary copy on a disk image cannot update itself.
-
-The app checks the repository URL, release version, archive size, SHA-256 supplied by GitHub, bundle ID and code signature before replacement. The checksum and ZIP share GitHub’s trust boundary. The ad hoc signature checks integrity and does not establish a Developer ID. The installer stores the previous copy in `~/Library/Application Support/TwinDial/Previous.zip`. For manual recovery, quit TwinDial and extract that archive into Applications.
-
-### Sound
-
-Choose a device in **Sound** to change the Mac’s default audio output. A checkmark follows the current device, including changes made in macOS. Connecting or disconnecting a device updates the list. TwinDial leaves the separate sound effects setting alone.
-
-| Output | How volume works |
-| --- | --- |
-| HDMI or DisplayPort monitor | TwinDial uses DDC/CI when the output matches one monitor. Switching monitors moves the volume control to the new output. |
-| Mac speakers, headphones, USB or Bluetooth | The slider adjusts system volume when the device supports it. macOS handles the volume keys. |
-| AirPlay | Connected receivers appear when Core Audio exposes them as outputs. The slider appears if the receiver supports volume control. |
-
-**Connecting an AirPlay receiver.** If the receiver is missing from the list, choose **AirPlay & Sound Settings…** and select it in [Sound → Output](https://support.apple.com/en-gb/guide/mac-help/mchlp2256/mac). macOS handles discovery and pairing. A TV may wake when selected. The connected receiver may appear as **AirPlay** in TwinDial.
-
-You can hide the macOS Sound icon in menu bar settings if you prefer to use TwinDial alone. TwinDial leaves that preference unchanged.
-
-### On-screen feedback
-
-<p align="center">
-  <a href="Assets/Readme/brightness.png"><img src="Assets/Readme/brightness.png" width="180" alt="Dell E2422HS brightness at 10 percent"></a>
-  &nbsp;&nbsp;&nbsp;
-  <a href="Assets/Readme/volume.png"><img src="Assets/Readme/volume.png" width="180" alt="Acer X27U volume at 20 percent"></a>
-</p>
-
-Adjust a slider or press a media key handled by TwinDial. The device name, percentage and 16-segment bar appear near the bottom of the target display. The indicator lets clicks pass through and fades after 1.2 seconds. For system volume sliders, it appears on the screen with the pointer.
-
-The new speaker-and-sun icon stays in place during adjustments. A cup replaces it while **Keep Awake** is active.
-
-## Everyday controls
-
-| Action | What happens |
-| --- | --- |
-| Click the menu bar icon | Open Sound, Brightness and Keep Awake. |
-| Press a brightness key | Adjust the screen under the pointer. macOS handles the built-in display. |
-| Press volume up, volume down or mute | Control the current HDMI or DisplayPort output if it matches one DDC-capable display. Headphones, built-in audio and ambiguous matches pass through to macOS. |
-| Hold <kbd>Shift</kbd> + <kbd>Option</kbd> with a media key | Use a smaller step, with a minimum of one hardware unit. |
-| Click a speaker icon | Mute or restore the active output when supported. |
-| Right-click the menu bar icon | Toggle Keep Awake in the preferred mode without opening the panel. |
-| Click Refresh | Detect displays again after reconnecting a cable, changing HDR or enabling DDC/CI. |
-
-### Keep Awake
-
-Choose **Mac + displays** or **Mac only**. The second keeps the computer working while its displays may sleep. The switch starts an indefinite session. Use **Timer** for 5–30 minutes, 1, 2, 5 or 8 hours, a future date and time, a running app, a PID or AC power. **While downloading** watches for existing Safari, Chrome and Firefox temporary items ending in `.download`, `.crdownload` or `.part` in Downloads. The Mac may request folder access. Other download locations, network transfers and stalled files cannot reliably be detected by filename.
-
-The cup shows that a session is active. Right-click it to stop. System sleep and quitting always end a session. Locking ends sessions unless you specifically allow **Mac only** to continue in Settings. Closing a laptop lid, low battery and explicit sleep can still put the Mac to sleep.
+**[Download the interactive preview](https://github.com/MNeroba/TwinDial/raw/refs/heads/main/Assets/Readme/v0.5.0/TwinDial-0.5.0.html)** and open it in a browser. Try **Evening** to dim the second screen below zero, or edit the **22:00** rule in **Automation**. The preview and the three interface images use a mockup with sample data. Your Mac settings stay untouched. Reload the page to reset the examples.
 
 ## Install
 
 Requires **macOS 14 or later** on **Apple silicon**. Quit other apps that intercept display keys before launching TwinDial.
-
-### Prebuilt app
 
 1. [Download the Apple silicon DMG](https://github.com/MNeroba/TwinDial/releases/download/v0.5.0/TwinDial-0.5.0-macos-arm64.dmg) and quit any running copy of TwinDial.
 2. Open the disk image and drag **TwinDial** onto **Applications**. Replace any previous copy, eject the disk image and launch TwinDial from Applications.
@@ -125,6 +56,102 @@ The result should end in `OK`.
 **Privacy.** Settings and automation data stay on the Mac. TwinDial listens to media events and registers chosen shortcuts without collecting typed text. Input selection uses Core Audio properties without recording sound. Bluetooth charge detection uses the local system report. Only enabled process rules inspect executable names. Update checks and downloads connect to GitHub. No profiles, device lists or process names are included in these requests.
 
 **Uninstall.** Disable **Open at login** if enabled, quit TwinDial and remove the app.
+
+## Everyday controls
+
+| Action | What happens |
+| --- | --- |
+| Click the menu bar icon | Open the panel with your saved profiles and visible controls. |
+| Press a brightness key | Adjust the external display under the pointer, or all external displays when linked. macOS handles the built-in display. |
+| Press volume up, volume down or mute | Control the current HDMI or DisplayPort output if it matches one DDC-capable display. Headphones, built-in audio and ambiguous matches pass through to macOS. |
+| Hold <kbd>Shift</kbd> + <kbd>Option</kbd> with a media key | Use a smaller step, with a minimum of one hardware unit. |
+| Click a speaker icon | Mute or restore the active output when supported. |
+| Right-click the menu bar icon | Toggle Keep Awake in the preferred mode without opening the panel. |
+| Click the gear | Open General, Profiles, Automation or Updates. |
+| Press <kbd>⌥</kbd> + <kbd>⌘</kbd> + <kbd>1</kbd>–<kbd>9</kbd> | Apply the profile assigned to that number. |
+| Click Refresh | Detect displays again after reconnecting a cable, changing HDR or enabling DDC/CI. |
+
+Open **Settings → General** to choose which controls appear and set the language to English, Русский, Latviešu or the system default. TwinDial falls back to English.
+
+### Brightness and Extra Dim
+
+Use the **link** icon to control multiple displays together. Dragging a slider sets a common level. Brightness keys move each monitor by the same step, preserving differences until a display reaches its limit. Profiles always apply the individual levels you saved.
+
+| Slider | What changes |
+| --- | --- |
+| 0% to 100% | On supported displays TwinDial adjusts brightness using DDC/CI or native HDR controls. |
+| −90% to 0% | **Extra Dim** keeps hardware brightness at its minimum and draws a click-through black overlay. A moon marks negative values. |
+| **Software** badge | The display has no available hardware control. Its 0–100% slider adjusts only the overlay. |
+
+Open **…** beside a monitor to turn off Extra Dim, reset brightness to 50% or retry detection. Software dimming leaves the display powered on.
+
+### Keep Awake
+
+Choose **Mac + displays** or **Mac only**. The second keeps the computer working while its displays may sleep. The switch starts an indefinite session. Use **Timer** for 5–30 minutes, 1, 2, 5 or 8 hours, a future date and time, a running app, a PID or AC power. **While downloading** watches for existing Safari, Chrome and Firefox temporary items ending in `.download`, `.crdownload` or `.part` in Downloads. The Mac may request folder access. Other download locations, network transfers and stalled files cannot reliably be detected by filename.
+
+The cup shows that a session is active. Right-click it to stop. System sleep and quitting always end a session. Locking ends sessions unless you specifically allow **Mac only** to continue in Settings. Closing a laptop lid, low battery and explicit sleep can still put the Mac to sleep.
+
+### Sound and microphone
+
+Choose a device in **Sound** to change the Mac’s default audio output. A checkmark follows the current device, including changes made in macOS. Connecting or disconnecting a device updates the list. TwinDial leaves the separate sound effects setting alone.
+
+| Output | How volume works |
+| --- | --- |
+| HDMI or DisplayPort monitor | TwinDial uses DDC/CI when the output matches one monitor. Switching monitors moves the volume control to the new output. |
+| Mac speakers, headphones, USB or Bluetooth | The slider adjusts system volume when the device supports it. macOS handles the volume keys. |
+| AirPlay | Connected receivers appear when Core Audio exposes them as outputs. The slider appears if the receiver supports volume control. |
+
+Expand **Microphone** to select a system input. A mute button appears when Core Audio exposes a writable mute control. An app with its own input selection may ignore the system default. When macOS reports battery levels for the selected Bluetooth device, TwinDial shows them below the volume slider.
+
+**Connecting an AirPlay receiver.** If the receiver is missing from the list, choose **AirPlay & Sound Settings…** and select it in [Sound → Output](https://support.apple.com/en-gb/guide/mac-help/mchlp2256/mac). macOS handles discovery and pairing. A TV may wake when selected. The connected receiver may appear as **AirPlay** in TwinDial.
+
+You can hide the macOS Sound icon in menu bar settings if you prefer to use TwinDial alone. TwinDial leaves that preference unchanged.
+
+### On-screen feedback
+
+<p align="center">
+  <a href="Assets/Readme/brightness.png"><img src="Assets/Readme/brightness.png" width="180" alt="Dell E2422HS brightness at 10 percent"></a>
+  &nbsp;&nbsp;&nbsp;
+  <a href="Assets/Readme/volume.png"><img src="Assets/Readme/volume.png" width="180" alt="Acer X27U volume at 20 percent"></a>
+</p>
+
+Adjust a slider or press a media key handled by TwinDial. The device name, percentage and 16-segment bar appear near the bottom of the target display. The indicator lets clicks pass through and fades after 1.2 seconds. For system volume sliders, it appears on the screen with the pointer.
+
+The speaker-and-sun icon stays in place during adjustments. A cup replaces it while **Keep Awake** is active.
+
+## Profiles
+
+1. Set brightness on each monitor, select your output and microphone, and choose a Keep Awake mode.
+2. Open **Settings → Profiles → Save current setup**. Name the profile and optionally assign a shortcut from **⌥⌘1** to **⌥⌘9**.
+3. Uncheck any monitor you want to leave alone. For audio, choose **Unchanged** to keep the current device or mute state. Review the timer, then click **Save**.
+4. Click the profile in the menu bar panel or choose **Apply** in Settings. The highlight marks the last profile applied. Manual changes do not overwrite it.
+
+[![Evening profile with the X27U at 15%, the Dell at −30% and four example shortcuts](Assets/Readme/v0.5.0/profiles.png)](Assets/Readme/v0.5.0/profiles.png)
+
+Profiles use device identifiers. If a display is missing or ambiguous, TwinDial skips it. A profile stores a timer preset. Saving an active one-off deadline or conditional session gives the profile an editable one-hour timer.
+
+## Automation
+
+Open **Settings → Automation → Add rule**, choose a saved profile, then choose when to apply it. The examples below use profiles you can create yourself.
+
+| When | Example profile | Result |
+| --- | --- | --- |
+| **Output connected** → AirPods Pro 3 | Work | Listen through headphones and keep a USB microphone as the input. |
+| **Daily at** → 22:00 | Evening | Lower the main monitor to 15% and use Extra Dim at −30% on the second. |
+| **App starts** → Steam | Gaming | Switch sound to the monitor and raise its brightness. |
+| **Process starts** → `opencode` | Night | Keep the Mac running for eight hours while allowing displays to sleep. |
+
+[![Automation rules for an audio device, a daily time, an application, a process and a display](Assets/Readme/v0.5.0/automation.png)](Assets/Readme/v0.5.0/automation.png)
+
+**Switching back.** Add a second rule for an app or process exit, an audio output or display disconnect, or a change in AC power. For a dock, use a display attached to it as the trigger. To stop a scheduled Keep Awake session at a specific time, schedule another profile with Keep Awake set to **Off**.
+
+**Timing.** TwinDial checks for changes about every five seconds while the Mac is unlocked. Times use the Mac’s local clock. If several rules match the same check, the first one wins. Startup, editing a rule and unlocking establish a new baseline. Missed events are skipped, and short-lived processes can finish between checks.
+
+## Updates
+
+The built-in updater checks the latest stable GitHub release once per day by default. Turn off **Settings → Updates → Check daily** for manual checks only. Automatic installation at normal app exit is off by default. Choose **Install and restart** to update immediately. Updates require a writable, user-owned copy at `/Applications/TwinDial.app`. A temporary copy on a disk image cannot update itself.
+
+The app checks the repository URL, release version, archive size, SHA-256 supplied by GitHub, bundle ID and code signature before replacement. The checksum and ZIP share GitHub’s trust boundary. The ad hoc signature checks integrity and does not establish a Developer ID. The installer stores the previous copy in `~/Library/Application Support/TwinDial/Previous.zip`. For manual recovery, quit TwinDial and extract that archive into Applications.
 
 ## Tested hardware
 
@@ -151,6 +178,10 @@ For this model, TwinDial starts with a normal request. After a null reply, it se
 ## Architecture
 
 [Controls](Sources/TwinDial.swift) routes input from [MediaKeyTap](Sources/MediaKeyTap.swift) and the [menu](Sources/Menu.swift). Brightness follows the pointer. Volume follows the current Core Audio output.
+
+### Profiles, rules and settings
+
+[Settings](Sources/Settings.swift) edits the [profile and rule models](Sources/Profiles.swift). [Workspace](Sources/Workspace.swift) stores them locally, registers shortcuts and compares successive device and process snapshots. [Updater](Sources/Updater.swift) checks GitHub Releases and hands verified packages to the [installation helper](Tools/Update.sh).
 
 ### Audio routing
 
@@ -180,6 +211,8 @@ For this model, TwinDial starts with a normal request. After a null reply, it se
 | The brightness row says **Software** or volume is unavailable | Enable DDC/CI in the monitor menu, check the cable or dock and click **Refresh**. Try a direct connection to isolate the dock. Software dimming cannot control speakers. |
 | Media keys stopped working after an update | Remove the old Accessibility entry, add `/Applications/TwinDial.app` again and enable it. TwinDial checks the listener every 30 seconds. |
 | Volume keys affect a different device | Compare the default macOS output with the device shown in **Sound**. Identical names may prevent an unambiguous match. |
+| A rule did not run | Check that automation and the rule are both enabled. Reproduce the event after unlocking. For a process rule, enter the exact executable name. |
+| A profile skipped a device | Reconnect the device and check the selected input, output or display in the profile. |
 | HDR stopped responding | Click **Refresh** to retry native control. Support depends on macOS, the monitor and the connection. |
 
 TwinDial uses undocumented CoreDisplay, DisplayServices and IOAVService APIs. Some displays acknowledge a command without physically changing their output.
