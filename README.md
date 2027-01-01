@@ -12,8 +12,8 @@
 </p>
 
 <p align="center">
-  <strong><a href="https://github.com/MNeroba/TwinDial/releases/download/v0.5.1/TwinDial-0.5.1-macos-arm64.dmg">Download TwinDial 0.5.1 · DMG</a></strong> ·
-  <a href="https://github.com/MNeroba/TwinDial/releases/tag/v0.5.1">Release notes &amp; checksum</a> ·
+  <strong><a href="https://github.com/MNeroba/TwinDial/releases/download/v0.6.0/TwinDial-0.6.0-macos-arm64.dmg">Download TwinDial 0.6.0 · DMG</a></strong> ·
+  <a href="https://github.com/MNeroba/TwinDial/releases/tag/v0.6.0">Release notes &amp; checksum</a> ·
   <a href="#profiles">Profiles</a> ·
   <a href="#automation">Automation</a> ·
   <a href="#install">Install</a> ·
@@ -23,17 +23,22 @@
 
 **TwinDial** controls external monitor brightness, sound, microphone input and sleep from the macOS menu bar. Save your setup as a profile, then switch with a click, a keyboard shortcut or an automation rule.
 
-<p align="center">
-  <a href="Assets/Readme/v0.5.1/general.png"><img src="Assets/Readme/v0.5.1/general.png" width="100%" alt="TwinDial 0.5.1 preview with two monitor sliders, headphone volume, microphone selection, Keep Awake modes and General settings"></a>
-</p>
+### New in 0.6.0
 
-**[Download the interactive preview](https://github.com/MNeroba/TwinDial/raw/refs/heads/main/Assets/Readme/v0.5.1/TwinDial-0.5.1.html)** and open it in a browser. Try **Evening** to dim the second screen below zero, or edit the **22:00** rule in **Automation**. The preview and the three interface images use a mockup with sample data. Your Mac settings stay untouched. Reload the page to reset the examples.
+| Open | Try |
+| --- | --- |
+| **Audio** | Choose a USB microphone for Bluetooth listening, remember volume per output and set an initial volume limit. |
+| **Keep Awake** | Keep the Mac running during a transfer or a long build. The standard speaker-and-sun icon turns orange while active. |
+| **Automation** | Combine a workday time range with a connected display and restore the old setup when you leave. |
+| **Appearance** | Reorder sections, switch to compact mode and customize the on-screen indicator. |
+
+Upgrading from 0.5.x keeps saved profiles, rules and update preferences. New permissions are requested when you start the input meter or enable notifications.
 
 ## Install
 
 Requires **macOS 14 or later** on **Apple silicon**. Quit other apps that intercept display keys before launching TwinDial.
 
-1. [Download the Apple silicon DMG](https://github.com/MNeroba/TwinDial/releases/download/v0.5.1/TwinDial-0.5.1-macos-arm64.dmg) and quit any running copy of TwinDial.
+1. [Download the Apple silicon DMG](https://github.com/MNeroba/TwinDial/releases/download/v0.6.0/TwinDial-0.6.0-macos-arm64.dmg) and quit any running copy of TwinDial.
 2. Open the disk image and drag **TwinDial** onto **Applications**. Replace any previous copy, eject the disk image and launch TwinDial from Applications.
 3. For media keys, allow TwinDial in **System Settings → Privacy & Security → Accessibility**. After an update, you may need to remove the old entry and add the app again. Sliders work without this permission.
 
@@ -43,17 +48,17 @@ Requires **macOS 14 or later** on **Apple silicon**. Quit other apps that interc
 <details>
 <summary>Verify the downloaded DMG</summary>
 
-Download the [SHA-256 file](https://github.com/MNeroba/TwinDial/releases/download/v0.5.1/TwinDial-0.5.1-macos-arm64.dmg.sha256) into the same folder as the disk image. In that folder, run
+Download the [SHA-256 file](https://github.com/MNeroba/TwinDial/releases/download/v0.6.0/TwinDial-0.6.0-macos-arm64.dmg.sha256) into the same folder as the disk image. In that folder, run
 
 ```sh
-shasum -a 256 -c TwinDial-0.5.1-macos-arm64.dmg.sha256
+shasum -a 256 -c TwinDial-0.6.0-macos-arm64.dmg.sha256
 ```
 
 The result should end in `OK`.
 
 </details>
 
-**Privacy.** Settings and automation data stay on the Mac. TwinDial listens to media events and registers chosen shortcuts without collecting typed text. Input selection uses Core Audio properties without recording sound. Bluetooth charge detection uses the local system report. Only enabled process rules inspect executable names. Update checks and downloads connect to GitHub. No profiles, device lists or process names are included in these requests.
+**Privacy.** Settings and automation data stay on the Mac. TwinDial listens to media events and registers chosen shortcuts without collecting typed text. Input selection and mute use Core Audio properties. The opt-in microphone meter computes signal levels locally while visible and discards audio buffers. CPU and network sessions use aggregate system counters. Download sessions inspect filenames in the selected folders. Bluetooth charge detection uses the local system report. Only enabled process rules inspect executable names. Update checks and downloads connect to GitHub. No profiles, device lists or process names are included in these requests.
 
 **Uninstall.** Disable **Open at login** if enabled, quit TwinDial and remove the app.
 
@@ -66,12 +71,19 @@ The result should end in `OK`.
 | Press volume up, volume down or mute | Control the current HDMI or DisplayPort output if it matches one DDC-capable display. Headphones, built-in audio and ambiguous matches pass through to macOS. |
 | Hold <kbd>Shift</kbd> + <kbd>Option</kbd> with a media key | Use a smaller step, with a minimum of one hardware unit. |
 | Click a speaker icon | Mute or restore the active output when supported. |
-| Right-click the menu bar icon | Toggle Keep Awake in the selected mode without opening the panel. |
-| Click the gear | Open General, Profiles, Automation or Updates. |
+| Right-click the menu bar icon | Open quick actions for Keep Awake, microphone mute, profiles, automation, compact mode and settings. |
+| Option-click the menu bar icon | Toggle Keep Awake in the selected mode. |
+| Click the pin | Keep the panel above other windows until you close it. |
+| Click a section chevron | Collapse or expand the section. |
+| Scroll over a slider | Adjust the level in 2-point steps. Hold Option for 1-point steps. |
+| Double-click a percentage | Enter a whole number and press Return. Escape cancels. Extra Dim accepts negative levels on supported displays. |
+| Click the gear | Choose General, Audio, Keep Awake, Profiles, Automation, Appearance or Updates. |
 | Press <kbd>⌥</kbd> + <kbd>⌘</kbd> + <kbd>1</kbd>–<kbd>9</kbd> | Apply the profile assigned to that number. |
 | Click Refresh | Detect displays again after reconnecting a cable, changing HDR or enabling DDC/CI. |
 
 Open **Settings → General** to choose which controls appear and set the language to English, Русский, Latviešu or the system default. TwinDial falls back to English.
+
+**Settings → Appearance** lets you drag sections into order or use the arrow buttons. Adjust panel opacity and preview the HUD size, position and duration. Compact mode hides battery details, monitor badges and microphone gain and meter controls.
 
 ### Brightness and Extra Dim
 
@@ -89,9 +101,17 @@ Open **…** beside a monitor to turn off Extra Dim, reset brightness to 50% or 
 
 Click the icon next to **Timer** to switch modes. Two displays mean **Mac + displays**, the default each time TwinDial launches. A laptop means **Mac only**, which lets displays sleep. Hover over the icon for the mode names. Switching preserves an active countdown or stop condition and leaves an inactive session off. Profiles keep their saved modes.
 
-The switch starts an indefinite session. Use **Timer** for 5–30 minutes, 1, 2, 5 or 8 hours, a future date and time, a running app, a PID or AC power. **While downloading** watches for existing Safari, Chrome and Firefox temporary items ending in `.download`, `.crdownload` or `.part` in Downloads. The Mac may request folder access. Other download locations, network transfers and stalled files cannot reliably be detected by filename.
+The switch starts an indefinite session. Use **Timer** for 5–30 minutes, 1, 2, 5 or 8 hours, a future date and time, a running app, a PID or AC power. For a running timer, open its menu to add 15, 30 or 60 minutes.
 
-The cup shows that a session is active. Right-click it to stop. System sleep and quitting always end a session. Locking ends sessions unless you specifically allow **Mac only** to continue in Settings. Closing a laptop lid, low battery and explicit sleep can still put the Mac to sleep.
+| Session | Stop condition |
+| --- | --- |
+| **While downloading** | No more files ending in .download, .crdownload or .part in Downloads and the folders you added. Checks only the top level. A leftover partial file can keep a session open. |
+| **Network** | Combined upload and download across active non-loopback interfaces stays below the threshold for the chosen idle period. VPN traffic can count more than once. |
+| **CPU** | System-wide CPU usage stays below the selected percentage for the idle period. Background work can keep the session active. |
+
+**Settings → Keep Awake** sets thresholds, the idle period and additional download folders. Enable low-battery protection to end or block sessions at your chosen charge level when unplugged. You can also show the countdown in the menu bar and request a notification on completion. The speaker-and-sun icon turns orange throughout a session and returns to the system tint when it ends.
+
+System sleep and quitting always end a session. Locking ends sessions unless you specifically allow **Mac only** to continue in Settings. Closing a laptop lid, low battery and explicit sleep can still put the Mac to sleep.
 
 ### Sound and microphone
 
@@ -105,6 +125,13 @@ Choose a device in **Sound** to change the Mac’s default audio output. A check
 
 Click the device name beside **Sound** or **Microphone** to choose an output or input. Both menus mark the current device. The button next to **Microphone** toggles mute when Core Audio supports it. An app with its own input selection may ignore the system default. When macOS reports battery levels for the selected Bluetooth device, TwinDial shows them below the volume slider.
 
+**Settings → Audio** adds optional device policies. The first available device in the priority list wins when a listed output connects or disconnects. Choose a preferred microphone for Bluetooth playback. A profile that explicitly selects a microphone takes precedence.
+
+- Remember volume by device UID on supported outputs. With the initial limit enabled, TwinDial caps restored and automated levels for Bluetooth and recognized headphones. This applies when macOS reports the active route. It cannot guarantee the level of the first sound or limit later manual adjustments.
+- Enable the global **Control–Option–M** shortcut for the default input. Gain and hardware mute are available only when the device exposes writable controls.
+- Click **Input meter** to request microphone permission and view the live signal. Stop it by clicking again or closing the panel. Switching microphones also stops the meter.
+- Enable low Bluetooth battery notifications for the current output. Reporting depends on the device and macOS. TwinDial samples about once per minute and suppresses repeated alerts.
+
 **Connecting an AirPlay receiver.** If the receiver is missing from the list, choose **AirPlay & Sound Settings…** and select it in [Sound → Output](https://support.apple.com/en-gb/guide/mac-help/mchlp2256/mac). macOS handles discovery and pairing. A TV may wake when selected. The connected receiver may appear as **AirPlay** in TwinDial.
 
 You can hide the macOS Sound icon in menu bar settings if you prefer to use TwinDial alone. TwinDial leaves that preference unchanged.
@@ -117,18 +144,16 @@ You can hide the macOS Sound icon in menu bar settings if you prefer to use Twin
   <a href="Assets/Readme/volume.png"><img src="Assets/Readme/volume.png" width="180" alt="Acer X27U volume at 20 percent"></a>
 </p>
 
-Adjust a slider or press a media key handled by TwinDial. The device name, percentage and 16-segment bar appear near the bottom of the target display. The indicator lets clicks pass through and fades after 1.2 seconds. For system volume sliders, it appears on the screen with the pointer.
+Adjust a slider or press a media key handled by TwinDial. The device name, percentage and 16-segment bar appear near the bottom of the target display. The indicator lets clicks pass through and fades after 1.2 seconds by default. For system volume sliders, it appears on the screen with the pointer.
 
-The speaker-and-sun icon stays in place during adjustments. A cup replaces it while **Keep Awake** is active.
+The status icon keeps its shape throughout adjustments and Keep Awake sessions.
 
 ## Profiles
 
 1. Set brightness on each monitor, select your output and microphone, and choose a Keep Awake mode.
-2. Open **Settings → Profiles → Save current setup**. Name the profile and optionally assign a shortcut from **⌥⌘1** to **⌥⌘9**.
+2. Open **Settings → Profiles → Save current setup**. Choose a name, color and icon and optionally assign a shortcut from **⌥⌘1** to **⌥⌘9**.
 3. Uncheck any monitor you want to leave alone. For audio, choose **Unchanged** to keep the current device or mute state. Review the timer, then click **Save**.
 4. Click the profile in the menu bar panel or choose **Apply** in Settings. The highlight marks the last profile applied. Manual changes do not overwrite it.
-
-[![Evening profile with the X27U at 15%, the Dell at −30% and four example shortcuts](Assets/Readme/v0.5.1/profiles.png)](Assets/Readme/v0.5.1/profiles.png)
 
 Profiles use device identifiers. If a display is missing or ambiguous, TwinDial skips it. A profile stores a timer preset. Saving an active one-off deadline or conditional session gives the profile an editable one-hour timer.
 
@@ -143,11 +168,20 @@ Open **Settings → Automation → Add rule**, choose a saved profile, then choo
 | **App starts** → Steam | Gaming | Switch sound to the monitor and raise its brightness. |
 | **Process starts** → `opencode` | Night | Keep the Mac running for eight hours while allowing displays to sleep. |
 
-[![Automation rules for an audio device, a daily time, an application, a process and a display](Assets/Readme/v0.5.1/automation.png)](Assets/Readme/v0.5.1/automation.png)
+**Conditions.** Add conditions and choose **All (AND)** or **Any (OR)**. For example, combine Monday–Friday, 08:00–17:00 and a connected Dell display. Overnight ranges belong to the day they start. **Battery below** applies while unplugged. Use **Time range** for a persistent interval. **Daily at** matches a single minute.
 
-**Switching back.** Add a second rule for an app or process exit, an audio output or display disconnect, or a change in AC power. For a dock, use a display attached to it as the trigger. To stop a scheduled Keep Awake session at a specific time, schedule another profile with Keep Awake set to **Off**.
+**Priority and restore.** When several rules activate together, the highest number wins. Ties follow list order. Enable **Restore when conditions end** to capture the previous setup and return to it when the rule stops matching. A manual profile selection cancels pending automatic restores. Unavailable devices are skipped.
 
-**Timing.** TwinDial checks for changes about every five seconds while the Mac is unlocked. Times use the Mac’s local clock. If several rules match the same check, the first one wins. Startup, editing a rule and unlocking establish a new baseline. Missed events are skipped, and short-lived processes can finish between checks.
+**Timing.** Rules are checked about every five seconds while unlocked, using local time. Short-lived processes can finish between checks. Enable **Recheck after wake** to evaluate active conditions after sleep. A missed one-minute event is not replayed. Pause automation for 15, 30, 60 or 120 minutes. The history shows up to 50 recent actions for the current launch.
+
+<details>
+<summary>Archived 0.5.1 interface examples</summary>
+
+[Interactive mockup](https://github.com/MNeroba/TwinDial/raw/refs/heads/main/Assets/Readme/v0.5.1/TwinDial-0.5.1.html) · [General](Assets/Readme/v0.5.1/general.png) · [Profiles](Assets/Readme/v0.5.1/profiles.png) · [Automation](Assets/Readme/v0.5.1/automation.png)
+
+These examples use sample data and show the earlier settings layout.
+
+</details>
 
 ## Updates
 
@@ -252,7 +286,7 @@ After the build, run `bash Tools/package.sh` on macOS with Python 3 installed. P
 
 ### Verify the public update channel
 
-Run `bash Tests/LiveUpdate.sh` on macOS to test the upgrade from the published 0.5.0 build. The test checks the pinned baseline ZIP, uses the scheduled updater to find the latest stable release, verifies its download and tests installation on quit with the original 0.5.0 helper. It checks both the installed version and the signed backup in a temporary directory. Pass a version such as `0.5.1` to require that exact release. The test never opens either app or replaces your installed copy.
+Run `bash Tests/LiveUpdate.sh` on macOS to test the upgrade from the published 0.5.0 build. The test checks the pinned baseline ZIP, uses the scheduled updater to find the latest stable release, verifies its download and tests installation on quit with the original 0.5.0 helper. It checks both the installed version and the signed backup in a temporary directory. Pass a version such as `0.6.0` to require that exact release. The second argument selects the baseline, 0.5.0 or 0.5.1. Release CI tests both. The test never opens either app or replaces your installed copy.
 
 ## License
 
