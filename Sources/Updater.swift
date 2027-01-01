@@ -53,6 +53,15 @@ final class Updater: ObservableObject {
     private var next = Date.distantPast
     private let endpoint = URL(string: "https://api.github.com/repos/MNeroba/TwinDial/releases/latest")!
 
+    // Inject only the release metadata transport in the live test. Package URLs,
+    // release validation and downloads always use the production path.
+    typealias Lookup = @MainActor (URLRequest) async throws -> (Data, URLResponse)
+    private let lookup: Lookup
+
+    init(lookup: @escaping Lookup = { try await URLSession.shared.data(for: $0) }) {
+        self.lookup = lookup
+    }
+
     func scheduled(install: Bool) {
         guard !busy, !ready, Date() >= next else { return }
         next = Date().addingTimeInterval(3600)
@@ -70,7 +79,7 @@ final class Updater: ObservableObject {
             do {
                 var request = URLRequest(url: endpoint, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 20)
                 request.setValue("TwinDial/" + version, forHTTPHeaderField: "User-Agent")
-                let (data, response) = try await URLSession.shared.data(for: request)
+                let (data, response) = try await lookup(request)
                 guard (response as? HTTPURLResponse)?.statusCode == 200, response.url == endpoint else { throw URLError(.badServerResponse) }
                 let release = try JSONDecoder().decode(ReleaseInfo.self, from: data)
                 defaults.set(Date(), forKey: "releaseCheck")

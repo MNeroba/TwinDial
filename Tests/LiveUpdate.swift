@@ -5,8 +5,19 @@ import Foundation
 struct LiveUpdate {
     @MainActor
     static func main() async throws {
-        let updater = Updater()
-        guard updater.version == "0.5.0" else { fatalError("Missing baseline Info.plist") }
+        let updater = Updater { request in
+            let result = try await URLSession.shared.data(for: request)
+            let status = (result.1 as? HTTPURLResponse)?.statusCode ?? 0
+            print("Public release lookup HTTP \(status)")
+            // Hosted runners can share the unauthenticated GitHub rate limit.
+            guard status == 403 || status == 429,
+                  request.url?.absoluteString == "https://api.github.com/repos/MNeroba/TwinDial/releases/latest",
+                  let token = ProcessInfo.processInfo.environment["GH_TOKEN"] else { return result }
+            var retry = request
+            retry.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+            return try await URLSession.shared.data(for: retry)
+        }
+        guard updater.version == CommandLine.arguments[2] else { fatalError("Missing baseline Info.plist") }
         updater.scheduled(install: false)
         while updater.busy { try await Task.sleep(for: .milliseconds(100)) }
         guard let release = updater.available, let asset = release.package,

@@ -11,3 +11,8 @@ swiftc -parse-as-library -swift-version 6 -module-cache-path .build/cache Source
 bash Tests/Installer.sh
 swiftc -parse-as-library -swift-version 6 -module-cache-path .build/cache Sources/{Profiles,KeepAwake,Activity,Language,Updater}.swift Tests/Workspace.swift -o .build/desk-tests
 .build/desk-tests
+
+if [[ "${GITHUB_ACTIONS:-}" == true ]]; then
+    swiftc -D INTERFACE_TEST -parse-as-library -swift-version 6 -module-cache-path .build/cache Sources/*.swift Tests/Interface.swift -o .build/interface-tests
+    .build/interface-tests
+fi

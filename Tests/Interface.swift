@@ -1,0 +1,57 @@
+import SwiftUI
+
+// Construct the actual SwiftUI views with no event taps, hardware writes or app launch.
+@main @MainActor
+struct InterfaceTests {
+    static func size<V: View>(_ view: V) -> CGSize {
+        let host = NSHostingView(rootView: view)
+        let size = host.fittingSize
+        precondition(size.width > 0 && size.height > 0 && size.height.isFinite)
+        host.setFrameSize(size)
+        host.layoutSubtreeIfNeeded()
+        return size
+    }
+
+    static func main() {
+        let app = NSApplication.shared
+        if app.applicationIconImage == nil { app.applicationIconImage = NSImage(size: NSSize(width: 32, height: 32)) }
+        precondition(StatusIcon.standard.isTemplate && !StatusIcon.active.isTemplate)
+        precondition(StatusIcon.active.size == StatusIcon.standard.size)
+        let controls = Controls()
+        let awake = KeepAwake(power: PowerRequest(acquire: { _ in 1 }, release: { _ in true }))
+        let desk = Workspace(controls, awake)
+        controls.panels = [Panel(id: 1, name: "X27U"), Panel(id: 2, name: "Dell")]
+        let profile = DeskProfile(name: "Evening", symbol: "moon.fill", tint: "teal")
+        let rule = DeskRule(profile: profile.id, trigger: .window, minute: 1320,
+                            extra: [RuleCondition(trigger: .ac)], days: [2,3,4,5,6], priority: 10,
+                            restore: true, endMinute: 360)
+        desk.data = DeskData(profiles: [profile], rules: [rule])
+        desk.input = AudioOutput(id: .init(object: 1234, uid: "test"), name: "Test input", transport: .usb)
+        desk.inputs = [desk.input!]
+        desk.gain = 0.3
+        desk.micMuted = false
+        for code in ["en", "ru", "lv"] {
+            desk.language = code
+            for section in 0...6 {
+                desk.section = section
+                let frame = size(Preferences(desk: desk, controls: controls, audio: controls.audio))
+                precondition(frame.width == 770)
+            }
+            _ = size(RuleEditor(desk: desk, audio: controls.audio, controls: controls, rule: rule))
+            _ = size(ProfileEditor(desk: desk, audio: controls.audio, controls: controls, profile: profile))
+            func measure() -> CGSize {
+                size(Popover(awake: awake, controls: controls, desk: desk, audio: controls.audio))
+            }
+            desk.data.preferences.compact = false
+            desk.data.preferences.collapsed = []
+            let regular = measure()
+            desk.data.preferences.compact = true
+            let compact = measure()
+            desk.data.preferences.collapsed = Set(desk.data.preferences.order)
+            let folded = measure()
+            precondition(regular.width == 390 && compact.height < regular.height && folded.height < compact.height)
+            print("Interface \(code): regular \(regular), compact \(compact), collapsed \(folded)")
+        }
+        print("Interface checks passed")
+    }
+}

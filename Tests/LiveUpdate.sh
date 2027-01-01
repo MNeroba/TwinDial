@@ -6,9 +6,15 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 export HOME="$work/home" TEST_APPS="$work/Applications"
 mkdir -p "$HOME" "$TEST_APPS" "$work/staged"
+baseline=${2:-0.5.0}
+case "$baseline" in
+    0.5.0) digest=735affa3648741a523985f21c6c26cf0d035e1976b722220352618a37ced2ba8 ;;
+    0.5.1) digest=725c6a12e15a64a6accb4e70b745cc0b3a4d3e7d70711382f5b7c4f9590436e5 ;;
+    *) exit 2 ;;
+esac
 curl --fail --silent --show-error --location --retry 3 --max-time 60 \
-    https://github.com/MNeroba/TwinDial/releases/download/v0.5.0/TwinDial-0.5.0-macos-arm64.zip -o "$work/base.zip"
-(cd "$work" && echo '735affa3648741a523985f21c6c26cf0d035e1976b722220352618a37ced2ba8  base.zip' | shasum -a 256 -c -)
+    "https://github.com/MNeroba/TwinDial/releases/download/v$baseline/TwinDial-$baseline-macos-arm64.zip" -o "$work/base.zip"
+(cd "$work" && echo "$digest  base.zip" | shasum -a 256 -c -)
 ditto -x -k "$work/base.zip" "$TEST_APPS"
 app="$TEST_APPS/TwinDial.app"
 codesign --verify --deep --strict "$app"
@@ -17,7 +23,8 @@ cp "$app/Contents/Info.plist" "$work/Info.plist"
 plutil -replace CFBundleIdentifier -string "lv.mneroba.LiveUpdate.$(uuidgen)" "$work/Info.plist"
 swiftc -parse-as-library -swift-version 6 Sources/{Language,Updater}.swift Tests/LiveUpdate.swift \
     -Xlinker -sectcreate -Xlinker __TEXT -Xlinker __info_plist -Xlinker "$work/Info.plist" -o "$work/check"
-(cd "$work" && ./check "${1:-}")
+(cd "$work" && ./check "${1:-}" "$baseline")
+unset GH_TOKEN
 version=$(cat "$work/version")
 # Use the helper shipped inside the pinned baseline, redirecting its installation path.
 sed 's@/Applications@$TEST_APPS@g' "$app/Contents/Resources/Update.sh" > "$work/update"
@@ -28,5 +35,5 @@ bash "$work/update" "$work/staged" "$version" 2147483647 quit
 ditto -x -k "$HOME/Library/Application Support/TwinDial/Previous.zip" "$work/backup"
 for copy in "$app" "$work/backup/TwinDial.app"; do codesign --verify --deep --strict "$copy"; done
 test "$(plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist")" = "$version"
-test "$(plutil -extract CFBundleShortVersionString raw "$work/backup/TwinDial.app/Contents/Info.plist")" = 0.5.0
-echo "Installed $version on quit and verified the signed 0.5.0 backup"
+test "$(plutil -extract CFBundleShortVersionString raw "$work/backup/TwinDial.app/Contents/Info.plist")" = "$baseline"
+echo "Installed $version on quit and verified the signed $baseline backup"

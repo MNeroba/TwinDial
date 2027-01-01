@@ -21,6 +21,9 @@ final class Controls: NSObject, ObservableObject {
 
     override init() {
         super.init()
+        #if INTERFACE_TEST
+        return
+        #else
         audio.start()
         detect()
         if !MediaKeyTap.isAccessibilityTrusted && !UserDefaults.standard.bool(forKey: "didAskForMediaKeys") {
@@ -44,6 +47,7 @@ final class Controls: NSObject, ObservableObject {
         }
         NotificationCenter.default.addObserver(self, selector: #selector(stop),
             name: NSApplication.willTerminateNotification, object: nil)
+        #endif
     }
 
     @objc private func stop() {
@@ -284,9 +288,7 @@ final class MenuBarController: NSObject, NSApplicationDelegate, NSPopoverDelegat
             Task { @MainActor in self?.updateClock() }
             button?.imagePosition = .imageLeading
             let active = interval != nil
-            button?.image = active
-                ? NSImage(systemSymbolName: "cup.and.saucer.fill", accessibilityDescription: "TwinDial, Keep Awake active")
-                : StatusIcon.standard
+            button?.image = active ? StatusIcon.active : StatusIcon.standard
             button?.toolTip = "TwinDial · " + L("Keep Awake") + " ⌥ + " + L("Click")
         }.store(in: &observers)
     }
@@ -319,8 +321,10 @@ final class MenuBarController: NSObject, NSApplicationDelegate, NSPopoverDelegat
     }
 }
 
+#if !INTERFACE_TEST
 @main
 struct TwinDialApp: App {
     @NSApplicationDelegateAdaptor(MenuBarController.self) private var controller
     var body: some Scene { Settings { EmptyView() } }
 }
+#endif

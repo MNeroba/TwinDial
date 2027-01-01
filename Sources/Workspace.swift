@@ -58,7 +58,9 @@ final class Workspace: ObservableObject {
     var audio: AudioOutputs { controls.audio }
     @Published var data: DeskData {
         didSet {
+            #if !INTERFACE_TEST
             if let bytes = try? JSONEncoder().encode(data) { UserDefaults.standard.set(bytes, forKey: Self.key) }
+            #endif
             awake.allowLocked = data.allowLocked
             if !data.allowLocked && awake.locked { awake.stop() }
             if oldValue.options != data.options {
@@ -67,13 +69,13 @@ final class Workspace: ObservableObject {
                 if (!oldValue.preferences.notify && data.preferences.notify) ||
                     (!oldValue.preferences.lowAlert && data.preferences.lowAlert) { Notices.authorize() }
             }
-            if !data.automation { stack.removeAll() }
+            if !data.automation || !data.rules.contains(where: \.enabled) { stack.removeAll() }
             if oldValue.standard != data.standard { syncPanels() }
             if oldValue.profiles.map(\.hotkey) != data.profiles.map(\.hotkey) { bindKeys() }
             if oldValue.rules != data.rules || oldValue.automation != data.automation { previous = nil }
         }
     }
-let meter = MicMeter()
+    let meter = MicMeter()
     @Published var gain: Float?
     @Published var pinned = false
     @Published var pausedUntil: Date?
@@ -260,6 +262,10 @@ let meter = MicMeter()
     init(_ controls: Controls, _ awake: KeepAwake) {
         self.controls = controls
         self.awake = awake
+        #if INTERFACE_TEST
+        data = DeskData()
+        return
+        #else
         let stored = UserDefaults.standard.data(forKey: Self.key)
         data = stored.flatMap { try? JSONDecoder().decode(DeskData.self, from: $0) } ?? DeskData()
         awake.allowLocked = data.allowLocked
@@ -288,6 +294,7 @@ let meter = MicMeter()
                 try? await Task.sleep(for: .seconds(5), tolerance: .seconds(1))
             }
         }
+        #endif
     }
 
     private func installKeys() {
@@ -405,7 +412,7 @@ let meter = MicMeter()
             levelChanged(audio.level?.volume, output: output)
         }
         if let until = pausedUntil, until <= Date() { pause(0) }
-        if panelVisible() && data.showSound && data.showMic { refreshInputs() }
+        if (panelVisible() && data.showSound && data.showMic) || (section == 4 && NSApp.isActive) { refreshInputs() }
         guard pausedUntil == nil, data.automation, data.rules.contains(where: \.enabled), !awake.locked else {
             previous = nil
             return

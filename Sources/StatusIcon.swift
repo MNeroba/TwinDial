@@ -3,10 +3,14 @@ import AppKit
 /// Template artwork follows the menu bar tint, including on light wallpapers.
 @MainActor
 enum StatusIcon {
-    static let standard: NSImage = {
+    static let standard = artwork(active: false)
+    static let active = artwork(active: true)
+
+    private static func artwork(active: Bool) -> NSImage {
         let image = NSImage(size: NSSize(width: 23, height: 18), flipped: false) { _ in
-            NSColor.black.setFill()
-            NSColor.black.setStroke()
+            let color: NSColor = active ? .systemOrange : .black
+            color.setFill()
+            color.setStroke()
             let speaker = NSBezierPath()
             speaker.move(to: NSPoint(x: 2, y: 6.5))
             speaker.line(to: NSPoint(x: 5, y: 6.5))
@@ -38,8 +42,8 @@ enum StatusIcon {
             rays.stroke()
             return true
         }
-        image.isTemplate = true
-        image.accessibilityDescription = "TwinDial"
+        image.isTemplate = !active
+        image.accessibilityDescription = active ? "TwinDial · " + L("Keep Awake") : "TwinDial"
         return image
-    }()
+    }
 }
