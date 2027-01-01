@@ -8,33 +8,54 @@ struct Preferences: View {
     @State private var rule: DeskRule?
     @State private var deleting: DeskProfile?
 
+    private let tabs: [(Int, String, String)] = [
+        (0,"General","gearshape"), (4,"Audio","headphones"), (5,"Keep Awake","cup.and.saucer"),
+        (1,"Profiles","square.stack.3d.up"), (2,"Automation","bolt"), (6,"Appearance","slider.horizontal.3"),
+        (3,"Updates","arrow.down.circle")
+    ]
+
     var body: some View {
-        VStack(spacing: 0) {
-            HStack {
-                Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 38, height: 38)
-                VStack(alignment: .leading) {
-                    Text("TwinDial").font(.title2.bold())
-                    Text(desk.updates.version).font(.caption).foregroundStyle(.secondary)
+        HStack(spacing: 0) {
+            VStack(alignment: .leading, spacing: 5) {
+                HStack {
+                    Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 36, height: 36)
+                    VStack(alignment: .leading) {
+                        Text("TwinDial").font(.headline)
+                        Text(desk.updates.version).font(.caption).foregroundStyle(.secondary)
+                    }
+                }.padding(.bottom, 14)
+                ForEach(tabs, id: \.0) { tab in
+                    Button { desk.section = tab.0 } label: {
+                        HStack(spacing: 8) {
+                            Image(systemName: tab.2).foregroundStyle(Color.accentColor).frame(width: 20)
+                            Text(L(tab.1)).lineLimit(1).minimumScaleFactor(0.85)
+                            Spacer(minLength: 0)
+                        }
+                        .padding(8).contentShape(Rectangle())
+                        .background(desk.section == tab.0 ? Color.accentColor.opacity(0.15) : Color.clear,
+                                    in: RoundedRectangle(cornerRadius: 8))
+                    }.buttonStyle(.plain)
                 }
                 Spacer()
-                Picker("", selection: $desk.section) {
-                    Text(L("General")).tag(0)
-                    Text(L("Profiles")).tag(1)
-                    Text(L("Automation")).tag(2)
-                    Text(L("Updates")).tag(3)
-                }.pickerStyle(.segmented).labelsHidden().frame(maxWidth: 450)
-            }.padding()
+            }.padding(12).frame(width: 186).background(.regularMaterial)
             Divider()
-            Form {
-                switch desk.section {
-                case 1: profiles
-                case 2: automation
-                case 3: UpdateSettings(desk: desk, updates: desk.updates)
-                default: general
-                }
-            }.formStyle(.grouped).id(desk.language)
+            VStack(spacing: 0) {
+                Text(L(tabs.first { $0.0 == desk.section }?.1 ?? "General"))
+                    .font(.title2.bold()).frame(maxWidth: .infinity, alignment: .leading).padding([.top,.horizontal], 20)
+                Form {
+                    switch desk.section {
+                    case 1: profiles
+                    case 2: automation
+                    case 3: UpdateSettings(desk: desk, updates: desk.updates)
+                    case 4: AudioSettings(desk: desk, audio: audio, options: $desk.data.preferences)
+                    case 5: AwakeSettings(desk: desk, options: $desk.data.preferences)
+                    case 6: AppearanceSettings(desk: desk, options: $desk.data.preferences)
+                    default: general
+                    }
+                }.formStyle(.grouped).id(desk.language + String(desk.section))
+            }
         }
-        .frame(width: 660, height: 540)
+        .frame(width: 770, height: 550)
         .sheet(item: $editing) { item in
             ProfileEditor(desk: desk, audio: audio, controls: controls, profile: item)
         }
@@ -68,11 +89,6 @@ struct Preferences: View {
                 Toggle(L("Brightness"), isOn: $desk.data.showDisplays)
                 Toggle(L("Keep Awake"), isOn: $desk.data.showAwake)
             }
-            Section(L("Keep Awake")) {
-                Toggle(L("Allow Mac-only sessions while locked"), isOn: $desk.data.allowLocked)
-                Text(L("Downloads checks .download, .part and .crdownload items in Downloads. Sleep always ends a session."))
-                    .font(.caption).foregroundStyle(.secondary)
-            }
             Section(L("Displays")) {
                 Toggle(L("Link brightness"), isOn: $desk.data.linked)
                 ForEach(controls.panels) { panel in
@@ -86,7 +102,7 @@ struct Preferences: View {
         Section {
             ForEach(desk.data.profiles) { p in
                 HStack {
-                    Label(p.name, systemImage: p.id == desk.last ? "checkmark.circle.fill" : "circle")
+                    Label(p.name, systemImage: p.id == desk.last ? "checkmark.circle.fill" : (p.symbol ?? "circle")).foregroundStyle(p.color)
                     Spacer()
                     if p.hotkey > 0 { Text("⌥⌘" + String(p.hotkey)).foregroundStyle(.secondary) }
                     Button(L("Apply")) { desk.apply(p) }
@@ -100,18 +116,33 @@ struct Preferences: View {
         }
     }
 
-    private var automation: some View {
+    @ViewBuilder private var automation: some View {
         Section {
             Toggle(L("Enable automation"), isOn: $desk.data.automation)
+            Toggle(L("Recheck after wake"), isOn: $desk.data.preferences.wake)
+            if let end = desk.pausedUntil {
+                Button(L("Resume") + " · " + end.formatted(date: .omitted, time: .shortened)) { desk.pause(0) }
+            } else {
+                Menu(L("Pause")) {
+                    ForEach([15, 30, 60, 120], id: \.self) { m in
+                        Button("\(m) " + L("min")) { desk.pause(m) }
+                    }
+                }.disabled(!desk.data.automation)
+            }
+        }
+        Section(L("Conditions")) {
             ForEach($desk.data.rules) { $item in
                 HStack {
                     Toggle("", isOn: $item.enabled).labelsHidden()
                     VStack(alignment: .leading) {
-                        Text(L(item.trigger.rawValue) + " " + item.summary).lineLimit(1)
+                        Text(item.conditions.map { L($0.trigger.rawValue) + " " + $0.summary }
+                            .joined(separator: item.any == true ? " ∨ " : " ∧ ")).lineLimit(2)
                         Text(desk.data.profiles.first(where: { $0.id == item.profile })?.name ?? "–")
                             .foregroundStyle(.secondary)
                     }
                     Spacer()
+                    if item.restore == true { Image(systemName: "arrow.uturn.backward") }
+                    Text("#" + String(item.rank)).foregroundStyle(.secondary)
                     Button(L("Edit")) { rule = item }
                     Button(role: .destructive) {
                         let id = item.id
@@ -124,8 +155,16 @@ struct Preferences: View {
             } label: { Label(L("Add rule"), systemImage: "plus.circle") }
                 .disabled(desk.data.profiles.isEmpty)
             Text(desk.data.profiles.isEmpty ? L("Save a profile first.") :
-                 L("The first matching rule runs once, while unlocked. Times use the Mac’s local clock."))
+                 L("Higher priority wins. Ties follow list order."))
                 .font(.caption).foregroundStyle(.secondary)
+        }
+        if !desk.history.isEmpty {
+            Section(L("History")) {
+                ForEach(Array(desk.history.enumerated()), id: \.offset) { entry in
+                    Text(entry.element).font(.caption).monospacedDigit()
+                }
+                Button(L("Clear")) { desk.history.removeAll() }
+            }
         }
     }
 }
@@ -176,6 +215,7 @@ struct ProfileEditor: View {
             Form {
                 Section(L("Profile")) {
                     TextField(L("Name"), text: $profile.name)
+                    ProfileStyle(profile: $profile)
                     Picker(L("Shortcut"), selection: $profile.hotkey) {
                         Text(L("None")).tag(0)
                         ForEach(1...9, id: \.self) { key in
@@ -269,11 +309,13 @@ struct ProfileEditor: View {
     }
 }
 
-extension DeskRule {
+extension RuleCondition {
+    private func time(_ value: Int) -> String { String(format: "%02d:%02d", value / 60, value % 60) }
     var summary: String {
         switch trigger {
-        case .window, .low: return value
-        case .time: return String(format: "%02d:%02d", minute/60, minute%60)
+        case .time: return time(minute)
+        case .window: return time(minute) + "–" + time(end)
+        case .low: return value + "%"
         case .ac, .battery: return ""
         case .process, .exit: return value
         default: return label
@@ -281,15 +323,15 @@ extension DeskRule {
     }
 }
 
-struct RuleEditor: View {
+private struct ConditionEditor: View {
     @ObservedObject var desk: Workspace
     @ObservedObject var audio: AudioOutputs
     @ObservedObject var controls: Controls
-    @State var rule: DeskRule
-    @Environment(\.dismiss) private var dismiss
+    @Binding var condition: RuleCondition
+    var remove: (() -> Void)?
 
     private var choices: [(String,String)] {
-        switch rule.trigger {
+        switch condition.trigger {
         case .app, .quit:
             var apps: [String:String] = [:]
             for app in NSWorkspace.shared.runningApplications where app.activationPolicy == .regular {
@@ -302,35 +344,113 @@ struct RuleEditor: View {
         }
     }
 
+    private func clock(_ binding: Binding<Int>) -> Binding<Date> {
+        Binding(get: {
+            let time = binding.wrappedValue
+            return Calendar.current.date(bySettingHour: time/60, minute: time%60, second: 0, of: Date()) ?? Date()
+        }, set: {
+            binding.wrappedValue = Calendar.current.component(.hour, from: $0)*60 + Calendar.current.component(.minute, from: $0)
+        })
+    }
+
+    var body: some View {
+        Section {
+            HStack {
+                Picker(L("When"), selection: $condition.trigger) {
+                    ForEach(DeskRule.Trigger.allCases, id: \.self) { Text(L($0.rawValue)).tag($0) }
+                }.onChange(of: condition.trigger) {
+                    condition.value = condition.trigger == .low ? "20" : ""
+                    condition.label = ""
+                }
+                if let remove { Button(action: remove) { Image(systemName: "minus.circle") } }
+            }
+            switch condition.trigger {
+            case .time:
+                DatePicker(L("Time"), selection: clock($condition.minute), displayedComponents: .hourAndMinute)
+            case .window:
+                DatePicker(L("From"), selection: clock($condition.minute), displayedComponents: .hourAndMinute)
+                DatePicker(L("Until"), selection: clock($condition.end), displayedComponents: .hourAndMinute)
+            case .low:
+                Stepper(condition.value + "%", value: Binding(get: { Int(condition.value) ?? 20 },
+                    set: { condition.value = String($0) }), in: 1...100)
+            case .ac, .battery: EmptyView()
+            case .process, .exit: TextField(L("Executable name"), text: $condition.value)
+            default:
+                let options = choices
+                Picker(L("Target"), selection: Binding(get: { condition.value }, set: { value in
+                    condition.value = value
+                    condition.label = options.first(where: { $0.0 == value })?.1 ?? ""
+                })) {
+                    Text(L("Select…")).tag("")
+                    if !condition.value.isEmpty && !options.contains(where: { $0.0 == condition.value }) {
+                        Text(condition.label).tag(condition.value)
+                    }
+                    ForEach(options, id: \.0) { option in Text(option.1).tag(option.0) }
+                }
+            }
+        }
+    }
+}
+
+struct RuleEditor: View {
+    @ObservedObject var desk: Workspace
+    @ObservedObject var audio: AudioOutputs
+    @ObservedObject var controls: Controls
+    @State var rule: DeskRule
+    @Environment(\.dismiss) private var dismiss
+
+    private var extras: Binding<[RuleCondition]> {
+        Binding(get: { rule.extra ?? [] }, set: { rule.extra = $0 })
+    }
+    private var weekdays: some View {
+        let locale = Locale(identifier: desk.language == "auto" ? Locale.current.identifier : desk.language)
+        let formatter = DateFormatter()
+        formatter.locale = locale
+        let names = formatter.shortWeekdaySymbols ?? Calendar.current.shortWeekdaySymbols
+        return LabeledContent(L("Weekdays")) {
+            HStack(spacing: 4) {
+                ForEach([2,3,4,5,6,7,1], id: \.self) { day in
+                    let selected = rule.days?.contains(day) ?? true
+                    Button {
+                        var days = rule.days ?? Set(1...7)
+                        if selected { days.remove(day) } else { days.insert(day) }
+                        rule.days = days.count == 7 ? nil : days
+                    } label: {
+                        Text(names[day-1]).font(.callout).frame(width: 38, height: 24)
+                            .background(selected ? Color.accentColor.opacity(0.22) : Color.secondary.opacity(0.08), in: Capsule())
+                    }.buttonStyle(.plain)
+                }
+            }
+        }
+    }
     var body: some View {
         VStack {
             Form {
-                Picker(L("Profile"), selection: $rule.profile) {
-                    ForEach(desk.data.profiles) { Text($0.name).tag($0.id) }
-                }
-                Picker(L("When"), selection: $rule.trigger) {
-                    ForEach(DeskRule.Trigger.allCases.filter { $0 != .window && $0 != .low }, id: \.self) { Text(L($0.rawValue)).tag($0) }
-                }.onChange(of: rule.trigger) { rule.value = ""; rule.label = "" }
-                switch rule.trigger {
-                case .time:
-                    DatePicker(L("Time"), selection: Binding(get: {
-                        Calendar.current.date(bySettingHour: rule.minute / 60, minute: rule.minute % 60, second: 0, of: Date()) ?? Date()
-                    }, set: {
-                        rule.minute = Calendar.current.component(.hour, from: $0) * 60 + Calendar.current.component(.minute, from: $0)
-                    }), displayedComponents: .hourAndMinute)
-                case .ac,.battery: EmptyView()
-                case .process,.exit:
-                    TextField(L("Executable name"), text: $rule.value)
-                default:
-                    let options = choices
-                    Picker(L("Target"), selection: Binding(get: { rule.value }, set: { value in
-                        rule.value = value
-                        rule.label = options.first(where: { $0.0 == value })?.1 ?? ""
-                    })) {
-                        Text(L("Select…")).tag("")
-                        if !rule.value.isEmpty && !options.contains(where: { $0.0 == rule.value }) { Text(rule.label).tag(rule.value) }
-                        ForEach(options, id: \.0) { option in Text(option.1).tag(option.0) }
+                Section {
+                    Picker(L("Profile"), selection: $rule.profile) {
+                        ForEach(desk.data.profiles) { Text($0.name).tag($0.id) }
                     }
+                    Stepper(L("Priority") + " · \(rule.rank)", value: Binding(get: { rule.rank },
+                        set: { rule.priority = $0 }), in: 0...99)
+                    weekdays
+                    if !extras.wrappedValue.isEmpty {
+                        Picker(L("Conditions"), selection: Binding(get: { rule.any == true }, set: { rule.any = $0 })) {
+                            Text(L("All (AND)")).tag(false)
+                            Text(L("Any (OR)")).tag(true)
+                        }
+                    }
+                    Toggle(L("Restore when conditions end"), isOn: Binding(get: { rule.restore == true },
+                           set: { rule.restore = $0 }))
+                }
+                ConditionEditor(desk: desk, audio: audio, controls: controls, condition: $rule.first)
+                ForEach(extras) { $item in
+                    ConditionEditor(desk: desk, audio: audio, controls: controls, condition: $item) {
+                        let id = item.id
+                        rule.extra?.removeAll { $0.id == id }
+                    }
+                }
+                Button { extras.wrappedValue.append(RuleCondition()) } label: {
+                    Label(L("Add condition"), systemImage: "plus.circle")
                 }
             }.formStyle(.grouped)
             HStack {
@@ -338,12 +458,17 @@ struct RuleEditor: View {
                 Spacer()
                 Button(L("Save")) {
                     rule.value = rule.value.trimmingCharacters(in: .whitespacesAndNewlines)
+                    rule.extra = rule.extra?.map { condition in
+                        var clean = condition
+                        clean.value = condition.value.trimmingCharacters(in: .whitespacesAndNewlines)
+                        return clean
+                    }
                     if let i = desk.data.rules.firstIndex(where: { $0.id == rule.id }) { desk.data.rules[i] = rule }
                     else { desk.data.rules.append(rule) }
                     dismiss()
                 }.keyboardShortcut(.defaultAction)
-                .disabled(![.time,.ac,.battery].contains(rule.trigger) && rule.value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                .disabled(rule.days?.isEmpty == true || !rule.conditions.allSatisfy(\.valid))
             }.padding([.horizontal,.bottom])
-        }.frame(width: 470, height: 260)
+        }.frame(width: 540, height: 450)
     }
 }
