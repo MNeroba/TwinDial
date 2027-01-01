@@ -103,6 +103,8 @@ enum Language {
         "Skip": ("Пропустить", "Izlaist"),
         "Control brightness, audio and sleep from the menu bar.": ("Управляйте яркостью, звуком и режимом сна из строки меню.", "Pārvaldiet spilgtumu, skaņu un miega režīmu izvēļņu joslā."),
         "CPU by app": ("Нагрузка CPU по приложению", "CPU pēc lietotnes"),
+        "Using AC power": ("Питание от сети", "Darbojas no elektrotīkla"),
+        "No named devices found": ("Нет устройств с доступным именем", "Nav atrasta neviena ierīce ar nosaukumu"),
         "AC connected": ("Питание подключено", "Pievienota strāva"),
         "AC disconnected": ("Питание отключено", "Atvienota strāva"),
         "Add rule": ("Добавить правило", "Pievienot kārtulu"),

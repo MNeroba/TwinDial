@@ -95,6 +95,21 @@ struct WorkspaceTests {
             gate.sample(rssi, disconnected: false, idle: 60, now: Double(now), config: settings)
             precondition(gate.dimmed == result)
         }
+        gate.sample(-90, disconnected: false, idle: 70, now: 55, config: settings)
+        gate.sample(-90, disconnected: false, idle: 100, now: 78, config: settings)
+        precondition(!gate.dimmed, "Signal loss must require re-arming")
+        gate.sample(-50, disconnected: false, idle: 90, now: 80, config: settings)
+        gate.sample(nil, disconnected: true, idle: 120, now: 81, config: settings)
+        gate.sample(nil, disconnected: true, idle: 150, now: 112, config: settings)
+        precondition(!gate.dimmed, "Disconnect is opt-in")
+        var fallback = settings
+        fallback.disconnect = true
+        gate.sample(-54, disconnected: false, idle: 5, now: 115, config: fallback)
+        gate.sample(nil, disconnected: true, idle: 8, now: 118, config: fallback)
+        gate.sample(nil, disconnected: true, idle: 35, now: 145, config: fallback)
+        precondition(gate.dimmed)
+        gate.sample(nil, disconnected: true, idle: 0, now: 146, config: fallback)
+        precondition(!gate.dimmed, "Input immediately restores light")
         let domain = "TwinDial.Test." + UUID().uuidString
         let defaults = UserDefaults(suiteName: domain)!
         defer { defaults.removePersistentDomain(forName: domain) }

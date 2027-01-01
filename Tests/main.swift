@@ -235,7 +235,7 @@ fresh.start(.hour, mode: .system)
 check(fresh.selectedMode == .system && fresh.preference == .display, "Profile overrides only its session")
 fresh.stop()
 check(fresh.selectedMode == .display, "Return to manual mode after profile")
-print("Passed: \(count)")
+
 
 let downloadTest = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
 try FileManager.default.createDirectory(at: downloadTest, withIntermediateDirectories: false)
@@ -250,3 +250,4 @@ check(downloads.check([downloadTest], now: 115, grace: 60) == .idle, "Stale down
 check(downloads.check([downloadTest.appendingPathComponent("missing")], now: 120, grace: 60) == .unavailable, "Folder missing")
 check(TaskCPU.read(getpid()) != nil, "Task CPU sample")
 print("Download progress and PID activity checks passed")
+print("Passed: \(count)")

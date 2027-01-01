@@ -47,7 +47,7 @@ struct DeskRule: Identifiable, Codable, Equatable {
         case connected = "Output is connected", disconnected = "Output is absent"
         case attached = "Display is connected", detached = "Display is absent"
         case alive = "Process is running", stopped = "Process is absent"
-        case mains = "On AC power", unplugged = "On battery"
+        case mains = "Using AC power", unplugged = "On battery"
         case window = "Time range", low = "Battery below"
         case time = "Daily at", app = "App starts", quit = "App quits"
         case audio = "Output connected", audioOff = "Output disconnected"
@@ -276,8 +276,10 @@ struct DistanceGate {
     mutating func sample(_ signal: Int?, disconnected: Bool, idle: Double, now: Double, config: ProximityOptions) {
         let valid = signal.flatMap { (-126 ... -1).contains($0) ? $0 : nil }
         let close = valid.map { $0 >= config.threshold + 8 } ?? false
+        if valid == nil && !disconnected { armed = false }
         if close || (config.disconnect && !disconnected && valid == nil) { armed = true }
         near = close ? near + 1 : 0
+        if disconnected && !config.disconnect { armed = false }
         if idle < 1.5 || near >= 2 || (valid == nil && !(disconnected && config.disconnect)) {
             dimmed = false
             since = nil

@@ -126,6 +126,7 @@ final class Workspace: ObservableObject {
     private var manualLights = Set<String>()
     private var manualSound = false
     private var request = UUID()
+    private var automaticRequest = false
     private var names = Set<String>()
     private var warned = Set<String>()
     private var lastOutput: AudioOutput.ID?
@@ -206,7 +207,7 @@ final class Workspace: ObservableObject {
         audio.$current.dropFirst().sink { [weak self] out in
             guard let self, self.lastOutput != out?.id else { return }
             self.lastOutput = out?.id
-            self.manualInput = false
+            if !self.switchingProfile { self.manualInput = false }
             self.battery = ""
             self.nextBattery = .distantPast
             self.restoredVolume = out != nil && self.profileOutput == out?.id.uid
@@ -223,7 +224,7 @@ final class Workspace: ObservableObject {
             }
             let preferred = self.data.preferences.perDevice?[out.id.uid]?.input ??
                 (out.transport == .bluetooth ? self.data.preferences.smartMic : "")
-            if !preferred.isEmpty && self.profileInput == nil {
+            if !preferred.isEmpty && self.profileInput == nil && !self.manualInput {
                 self.smartTask = Task { [weak self] in
                     do { try await Task.sleep(for: .milliseconds(900)) } catch { return }
                     guard let self, self.audio.current?.id == out.id, !self.awake.locked,
@@ -662,6 +663,7 @@ final class Workspace: ObservableObject {
         held = []
         activeRule = nil
         if let saved = unwind(keeping: []), !awake.locked { restore(saved) }
+        else if automaticRequest { applying?.cancel() }
         stack.removeAll()
     }
 
@@ -670,7 +672,7 @@ final class Workspace: ObservableObject {
         let rules = data.rules.filter(\.enabled)
         let candidates = DeskRule.contenders(rules, held: held, previous: previous, current: state, recheck: recheck)
         let priorHeld = held
-        held = Set(candidates.filter { !$0.momentary }.map(\.id))
+        held = candidates.first?.momentary == true ? [] : Set(candidates.filter { !$0.momentary }.map(\.id))
         previous = state
         recheck = false
         let winner = candidates.first
@@ -764,9 +766,12 @@ final class Workspace: ObservableObject {
         switchingInput?.cancel()
         applying?.cancel()
         if !automatic {
+            activeRule = nil
+            held = []
             stack.removeAll()
             lastManual = Date()
         }
+        automaticRequest = automatic
         request = UUID()
         let token = request
         preferredTask?.cancel()

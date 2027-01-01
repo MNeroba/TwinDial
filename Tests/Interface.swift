@@ -105,6 +105,15 @@ struct InterfaceTests {
         desk.apply(desk.newProfile())
         precondition(awake.interval == .five)
         awake.stop()
+        desk.data = DeskData(profiles: [morning, work], rules: [hours, high])
+        running.minute = 600
+        desk.evaluate(running)
+        precondition(awake.active && awake.mode == .display, "Start in an existing schedule")
+        running.apps = ["test"]
+        desk.evaluate(running)
+        precondition(awake.mode == .system)
+        desk.data.automation = false
+        precondition(!awake.active, "Disable unwinds all reversible layers")
         print("Automation lifecycle checks passed")
     }
 }

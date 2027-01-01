@@ -43,7 +43,9 @@ final class Proximity: NSObject, ObservableObject, @preconcurrency CBCentralMana
             guard !Task.isCancelled, let self else { return }
             self.searching = false
             self.scan()
-            if !self.config.enabled && !self.preview { self.status = "" }
+            if self.config.address.isEmpty && self.central?.state == .poweredOn {
+                self.status = self.choices.isEmpty ? L("No named devices found") : L("Select…")
+            }
         }
     }
 
@@ -143,10 +145,21 @@ final class Proximity: NSObject, ObservableObject, @preconcurrency CBCentralMana
                                     .scrollWheel, .leftMouseDragged, .rightMouseDragged, .otherMouseDown]
         let idle = events.map { CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: $0) }.min() ?? 0
         if config.enabled {
-            gate.sample(reading, disconnected: disconnected, idle: idle, now: now, config: config)
+            var effective = config
+            if selectedBLE { effective.disconnect = false }
+            // An unavailable controller is never a disconnection of the chosen device.
+            if reading == nil && !disconnected {
+                if selectedBLE || IOBluetoothHostController.default()?.powerState != kBluetoothHCIPowerStateON ||
+                    IOBluetoothDevice(addressString: config.address)?.isConnected() != true {
+                    effective.disconnect = false
+                }
+            }
+            gate.sample(reading, disconnected: disconnected, idle: idle, now: now, config: effective)
             display(gate.dimmed)
         }
         if dark { status = L("Dimmed") }
+        else if let central, central.state != .poweredOn { status = L("Bluetooth unavailable or permission denied") }
+        else if disconnected { status = L("Disconnected") }
         else if reading == nil { status = L("No reliable signal") }
         else if !config.enabled { status = L("Preview") }
         else { status = gate.armed ? (gate.since == nil ? L("Nearby") : L("Weak signal")) : L("Move closer to arm") }
