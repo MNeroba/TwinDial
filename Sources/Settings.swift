@@ -45,8 +45,8 @@ struct Preferences: View {
                     case .automation: automation
                     case .updates: UpdateSettings(desk: desk, updates: desk.updates)
                     case .devices:
-                        displays
                         AudioSettings(desk: desk, audio: audio, options: $desk.data.preferences)
+                        displays
                     case .routing: RoutingSettings(desk: desk, audio: audio, options: $desk.data.preferences)
                     case .awake: AwakeSettings(desk: desk, options: $desk.data.preferences)
                     case .activity: ActivitySettings(options: $desk.data.preferences)
@@ -58,6 +58,7 @@ struct Preferences: View {
             }
         }
         .frame(width: 770, height: 550)
+        .background(Color(nsColor: .windowBackgroundColor))
         .sheet(isPresented: $choosing) {
             ScenarioPicker(desk: desk, controls: controls, audio: audio)
         }
@@ -187,7 +188,7 @@ struct Preferences: View {
                 ForEach([15, 30, 60, 120], id: \.self) { m in
                     Button("\(m) " + L("min")) { desk.pause(m) }
                 }
-            } label: { Label(L("Pause"), systemImage: "pause.circle") }.fixedSize()
+            } label: { Label(L("Pause"), systemImage: "pause.circle") }.fixedSize().menuStyle(.borderlessButton)
         }
         Toggle(L("Enable automation"), isOn: $desk.data.automation).labelsHidden()
             .toggleStyle(.switch).help(L("Enable automation")).accessibilityLabel(L("Enable automation"))

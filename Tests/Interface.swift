@@ -13,23 +13,27 @@ struct InterfaceTests {
     }
 
     static func capture<V: View>(_ root: V, name: String) {
-        let host = NSHostingView(rootView: root)
+        let host = NSHostingView(rootView: root.background(Color(nsColor: .windowBackgroundColor)).environment(\.controlActiveState, .key))
         let size = host.fittingSize
-        let window = NSWindow(contentRect: CGRect(origin: .zero, size: size), styleMask: [.borderless],
+        let window = NSWindow(contentRect: CGRect(origin: .zero, size: size), styleMask: [.titled],
                               backing: .buffered, defer: false)
         window.appearance = NSAppearance(named: .darkAqua)
         window.contentView = host
-        window.orderFrontRegardless()
+        window.makeKeyAndOrderFront(nil)
         RunLoop.main.run(until: Date().addingTimeInterval(0.18))
         host.layoutSubtreeIfNeeded()
         window.displayIfNeeded()
         defer { window.orderOut(nil) }
         guard let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) else { return }
         host.cacheDisplay(in: host.bounds, to: rep)
-        if let bytes = rep.representation(using: .jpeg, properties: [.compressionFactor: 0.82]) {
-            let code = bytes.base64EncodedString(options: .lineLength76Characters)
+        if let bytes = rep.representation(using: .png, properties: [:]) {
+            let code = bytes.base64EncodedString()
             print("RENDERSTART\(name)")
-            for line in code.split(whereSeparator: \.isNewline) { print("PREVIEW_" + String(line)) }
+            var rest = code[...]
+            while !rest.isEmpty {
+                print("PREVIEW_" + String(rest.prefix(1024)))
+                rest = rest.dropFirst(1024)
+            }
             print("RENDEREND\(name)")
         }
     }
@@ -47,16 +51,24 @@ struct InterfaceTests {
         print("Full-frame click-through shade above menu bar passed")
         if let icon = NSImage(contentsOfFile: "Assets/TwinDial.png") { app.applicationIconImage = icon }
         let controls = Controls()
+        controls.listening = true
+        controls.login = true
+        app.activate()
         let awake = KeepAwake(power: PowerRequest(acquire: { _ in 1 }, release: { _ in true }))
         let desk = Workspace(controls, awake)
         controls.panels = [Panel(id: 1, name: "X27U"), Panel(id: 2, name: "Dell")]
-        let profile = DeskProfile(name: "Вечер", lights: [controls.panels[0].deskKey: 0.25], symbol: "moon.fill", tint: "indigo")
+        let profile = DeskProfile(name: "Вечер", lights: [controls.panels[0].deskKey: 0.25], symbol: "moon.fill", tint: "indigo", leaveAwake: true)
         let rule = DeskRule(profile: profile.id, trigger: .window, minute: 1320,
                             extra: [RuleCondition(trigger: .ac)], days: [2,3,4,5,6], priority: 10,
                             restore: true, endMinute: 360)
-        desk.data = DeskData(profiles: [profile], rules: [rule])
+        let meeting = DeskProfile(name: "Наушники", output: "", volume: 0.4, symbol: "headphones", tint: "blue", leaveAwake: true)
+        let video = DeskProfile(name: "Кино", awake: .display, symbol: "play.rectangle.fill", tint: "orange")
+        desk.data = DeskData(profiles: [profile, meeting, video], rules: [rule])
+        desk.data.preferences.remember = true
+        desk.data.preferences.protect = true
+        desk.data.preferences.countdown = true
+        desk.data.preferences.adaptiveActivity = true
         desk.data.preferences.dimming.select("ble:watch", name: "Apple Watch")
-        desk.data.preferences.dimming.apply(SignalCalibration(desk: -52, away: -76, threshold: -68, returnThreshold: -60))
         for index in 0..<18 { desk.proximity.recordEvent("Signal " + String(index)) }
         precondition(desk.proximity.history.count == 16 && desk.proximity.history[0].hasSuffix("Signal 17"))
         desk.input = AudioOutput(id: .init(object: 1234, uid: "test"), name: "Test input", transport: .usb)
@@ -75,8 +87,10 @@ struct InterfaceTests {
         precondition(headphones.output == "test" && headphones.lights.isEmpty && !headphones.changesAwake && headphones.input.isEmpty)
         let movie = Scenario.video.makeProfile(name: "Player", target: "example.player", levels: [:], volume: nil)
         precondition(movie.changesAwake && movie.awake == .display && movie.input.isEmpty && movie.output.isEmpty)
-        for code in ["en", "ru", "lv"] {
+        for code in ["ru", "en", "lv"] {
             desk.language = code
+            desk.data.preferences.compact = false
+            desk.data.preferences.collapsed = []
             desk.proximity.status = L("Nearby")
             for section in 0...9 {
                 desk.section = section
@@ -92,7 +106,10 @@ struct InterfaceTests {
             for item in [Scenario.desk, .video, .evening, .headphones] {
                 _ = size(QuickScenario(desk: desk, controls: controls, audio: controls.audio, kind: item, back: {}))
             }
-            _ = size(DeviceSetup(desk: desk, draft: desk.data.preferences.dimming))
+            let wizard = DeviceSetup(desk: desk, draft: desk.data.preferences.dimming)
+            if code == "ru" { capture(wizard, name: "wizard") }
+            _ = size(wizard)
+            desk.settingUpDistance = false
             _ = size(RuleEditor(desk: desk, audio: controls.audio, controls: controls, rule: rule))
             _ = size(ProfileEditor(desk: desk, audio: controls.audio, controls: controls, profile: profile))
             func measure() -> CGSize {

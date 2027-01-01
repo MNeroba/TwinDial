@@ -106,6 +106,7 @@ struct ScenarioPicker: View {
                 }
                 HStack { Spacer(); Button(L("Cancel")) { dismiss() }.keyboardShortcut(.cancelAction) }
             }.padding(22).frame(width: 520)
+                .background(Color(nsColor: .windowBackgroundColor))
         }
     }
 

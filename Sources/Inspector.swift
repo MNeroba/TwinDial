@@ -138,31 +138,50 @@ struct RuleSummary: View {
         if desk.held.contains(rule.id) { return L("Lower priority") }
         return L("Waiting")
     }
+    private var summary: String {
+        rule.conditions.map { condition in
+            if condition.trigger == .window { return condition.summary }
+            return [L(condition.trigger.rawValue), condition.summary].filter { !$0.isEmpty }.joined(separator: " ")
+        }.joined(separator: " " + L(rule.any == true ? "OR" : "AND") + " ")
+    }
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text((desk.data.profiles.first(where: { $0.id == rule.profile })?.name ?? "–") + " · " + status)
-                .font(.headline)
-            Text(rule.conditions.map { L($0.trigger.rawValue) + " " + $0.summary }
-                .joined(separator: " " + L(rule.any == true ? "OR" : "AND") + " ")).fixedSize(horizontal: false, vertical: true)
-            DisclosureGroup(L("Test rule"), isExpanded: $test) {
-                Text(days + " · " + L("Priority") + " \(rule.rank)" + (rule.reversible ? " ↩" : ""))
-                    .foregroundStyle(.secondary)
-                if let next { Text(L("Next scheduled start") + " · " + next.formatted(date: .abbreviated, time: .shortened)) }
-                if let state = desk.snapshot {
-                    ForEach(rule.conditions) { condition in
-                        let ok = condition.matches(state, days: rule.any == true ? rule.days : nil)
-                        Label(L(condition.trigger.rawValue) + " " + condition.summary,
-                              systemImage: ok ? "checkmark.circle.fill" : "minus.circle")
-                            .foregroundStyle(ok ? Color.green : Color.secondary)
+        VStack(alignment: .leading, spacing: 6) {
+            Button { test.toggle() } label: {
+                VStack(alignment: .leading, spacing: 3) {
+                    HStack(spacing: 5) {
+                        Text(desk.data.profiles.first(where: { $0.id == rule.profile })?.name ?? "–")
+                            .font(.headline).lineLimit(1)
+                        Text(status).font(.caption).foregroundStyle(.secondary)
+                        Image(systemName: test ? "chevron.up" : "chevron.down")
+                            .font(.caption2.weight(.semibold)).foregroundStyle(.secondary)
                     }
-                    Text(L(rule.matches(state) ? "Conditions match" : "Conditions not met"))
-                    if !rule.persistent { Text(L("Events require a new transition.")) }
-                    if desk.data.rules.contains(where: { $0.id != rule.id && $0.matches(state) && rule.matches(state) }) {
-                        Text(L("Overlapping conditions. Check priority.")).foregroundStyle(.orange)
-                    }
-                } else { Text(L("Checking…")) }
-            }.font(.caption)
+                    Text(summary).font(.callout).foregroundStyle(.secondary).lineLimit(test ? nil : 1)
+                }.contentShape(Rectangle())
+            }.buttonStyle(.plain).help(L("Test rule")).accessibilityHint(L("Test rule"))
+            if test { check }
         }
+    }
+
+    private var check: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Text(L("Test rule")).fontWeight(.semibold)
+            Text(days + " · " + L("Priority") + " \(rule.rank)" + (rule.reversible ? " ↩" : ""))
+                .foregroundStyle(.secondary)
+            if let next { Text(L("Next scheduled start") + " · " + next.formatted(date: .abbreviated, time: .shortened)) }
+            if let state = desk.snapshot {
+                ForEach(rule.conditions) { condition in
+                    let ok = condition.matches(state, days: rule.any == true ? rule.days : nil)
+                    Label(L(condition.trigger.rawValue) + " " + condition.summary,
+                          systemImage: ok ? "checkmark.circle.fill" : "minus.circle")
+                        .foregroundStyle(ok ? Color.green : Color.secondary)
+                }
+                Text(L(rule.matches(state) ? "Conditions match" : "Conditions not met"))
+                if !rule.persistent { Text(L("Events require a new transition.")) }
+                if desk.data.rules.contains(where: { $0.id != rule.id && $0.matches(state) && rule.matches(state) }) {
+                    Text(L("Overlapping conditions. Check priority.")).foregroundStyle(.orange)
+                }
+            } else { Text(L("Checking…")) }
+        }.font(.caption)
     }
 }
 

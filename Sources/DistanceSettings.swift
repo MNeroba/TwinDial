@@ -44,7 +44,7 @@ struct DistanceSettings: View {
             if !config.address.isEmpty {
                 if config.enabled {
                     Picker(L("Delay"), selection: $config.delay) {
-                        ForEach(Array(stride(from: 10, through: 120, by: 5)), id: \.self) { value in
+                        ForEach(Array(Set(stride(from: 10, through: 120, by: 5)).union([config.delay])).sorted(), id: \.self) { value in
                             Text("\(value) " + L("sec")).tag(value)
                         }
                     }.disabled(sensor.testing)
@@ -142,12 +142,17 @@ struct DeviceSetup: View {
     private var picking: Bool { draft.address.isEmpty || choose }
     private var second: Bool { probe.deskSample != nil }
     private var canSave: Bool {
-        fitted != nil || (!draft.address.isEmpty && !picking && !probe.measuring &&
-            ((draft.calibration != nil && draft.address != desk.data.preferences.dimming.address && !second) ||
-             (manual && (probe.samples >= 3 || draft.disconnect))))
+        guard !picking, !probe.measuring else { return false }
+        if fitted != nil { return true }
+        if manual { return probe.samples >= 3 || draft.disconnect }
+        let current = desk.data.preferences.dimming
+        return draft.calibration != nil && (!current.enabled || draft.address != current.address)
+            && !second && probe.result.isEmpty
     }
     private var action: String {
-        desk.data.preferences.dimming.enabled ? L("Save") : L("Enable dimming")
+        if fitted == nil && !manual { return L("Use saved calibration") }
+        return desk.data.preferences.dimming.enabled || !desk.data.automation || desk.pausedUntil != nil
+            ? L("Save") : L("Enable dimming")
     }
 
     var body: some View {
@@ -181,7 +186,9 @@ struct DeviceSetup: View {
                 }
             }.padding(18)
         }.frame(width: 490, height: 428)
+        .background(Color(nsColor: .windowBackgroundColor))
         .onAppear {
+            desk.proximity.stopTest()
             desk.settingUpDistance = true
             probe.saveCalibration = { id, value in
                 if draft.address == id { fitted = value }
@@ -193,8 +200,12 @@ struct DeviceSetup: View {
             probe.endPreview(ProximityOptions())
             desk.settingUpDistance = false
         }
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.willCloseNotification)) { event in
+            if (event.object as? NSWindow)?.title == "TwinDial" { dismiss() }
+        }
         .onReceive(desk.awake.$locked) { if $0 { dismiss() } }
         .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.willSleepNotification)) { _ in dismiss() }
+        .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.sessionDidResignActiveNotification)) { _ in dismiss() }
     }
 
     private func startPreview() {
