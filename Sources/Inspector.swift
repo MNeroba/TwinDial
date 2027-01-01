@@ -218,7 +218,7 @@ struct WelcomeCard: View {
                 Button(L("Allow Accessibility for media keys")) { controls.request() }
                 Text(L("Sliders work without Accessibility.")).font(.caption)
             }
-            Toggle(L("Open at login"), isOn: Binding(get: { controls.login }, set: controls.setLogin))
+            Toggle(L("Open at login"), isOn: Binding(get: { controls.login }, set: { controls.setLogin($0) }))
             Toggle(L("Check daily"), isOn: $desk.data.automaticChecks)
             Toggle(L("Install verified updates on quit"), isOn: $desk.data.automaticInstall)
                 .disabled(!desk.data.automaticChecks)

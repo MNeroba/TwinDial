@@ -343,7 +343,7 @@ private struct SoundCard: View {
                 Text(L("Sound")).font(.headline).fixedSize()
                 Spacer(minLength: 0)
                 AudioDeviceMenu(direction: .output, devices: audio.devices, current: audio.current,
-                                switching: false, select: desk.chooseOutput)
+                                switching: false, select: { desk.chooseOutput($0) })
                 if desk.data.preferences.collapsed.contains("Sound") {
                     if let level = audio.level {
                         Text(level.muted == true ? L("Muted") : level.volume.formatted(.percent.precision(.fractionLength(0))))

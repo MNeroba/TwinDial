@@ -117,6 +117,7 @@ final class Workspace: ObservableObject {
     @Published private(set) var modified = false
     private var expected: DeskProfile?
     private var lastManual = Date.distantPast
+    private var manualChoice: Task<Void, Never>?
     private var manualOutput = false
     private var manualInput = false
     private var manualLights = Set<String>()
@@ -141,8 +142,8 @@ final class Workspace: ObservableObject {
         var target: DeskProfile
         var awakeRevision: Int
         let highlighted: UUID?
-        let deadline: Date?
-        let limit: SessionLimit
+        var deadline: Date?
+        var limit: SessionLimit
     }
     private var stack: [Saved] = []
 
@@ -506,11 +507,14 @@ final class Workspace: ObservableObject {
         if data.automaticChecks { updates.scheduled(install: data.automaticInstall) }
         awake.checkBattery()
         if data.preferences.lowAlert && !awake.locked { refreshBattery() }
-        if !restoredVolume, let output = audio.current, !output.transport.isDisplay {
-            levelChanged(audio.level?.volume, output: output)
+        if !restoredVolume, let output = audio.current {
+            if let i = output.displayIndex(in: controls.panels.map(\.name)) {
+                let panel = controls.panels[i]
+                levelChanged(panel.volume, output: output, panel: panel)
+            } else if !output.transport.isDisplay { levelChanged(audio.level?.volume, output: output) }
         }
         if let until = pausedUntil, until <= Date() { pause(0) }
-        if let expected, !switchingProfile, !modified, !partial {
+        if let expected, !awake.locked, !switchingProfile, !modified, !partial {
             modified = changed(expected, current: capture())
         }
         if (panelVisible() && data.showSound && data.showMic) || (section == 4 && NSApp.isActive) { refreshInputs() }
@@ -519,7 +523,8 @@ final class Workspace: ObservableObject {
             return
         }
         let rules = data.rules.filter(\.enabled)
-        let events = Set(data.rules.flatMap(\.conditions).map(\.trigger))
+        let inspect = section == 2 && NSApp.isActive
+        let events = Set((inspect ? data.rules : rules).flatMap(\.conditions).map(\.trigger))
         var state = DeskSnapshot()
         if !events.isDisjoint(with: [.process, .exit, .alive, .stopped]) {
             guard let names = await Task.detached(priority: .utility, operation: { DeviceProbe.processes() }).value else { return }
@@ -556,8 +561,12 @@ final class Workspace: ObservableObject {
         lastManual = Date()
         manualOutput = true
         touchSound()
-        Task {
-            for _ in 0..<35 where audio.pending != nil { try? await Task.sleep(for: .milliseconds(100)) }
+        manualChoice?.cancel()
+        manualChoice = Task {
+            for _ in 0..<35 where audio.pending != nil {
+                do { try await Task.sleep(for: .milliseconds(100)) } catch { return }
+            }
+            guard !Task.isCancelled else { return }
             guard !awake.locked, manualOutput else { return }
             audio.select(out)
         }
@@ -600,10 +609,50 @@ final class Workspace: ObservableObject {
         log(L("Restored") + " · " + (expected?.name ?? L("Profile")))
     }
 
+    // When multiple layers end in the same tick, combine disjoint fields.
+    // The topmost writer supplies the expected value, the oldest supplies the baseline.
+    private func unwind(keeping ids: Set<UUID>) -> Saved? {
+        guard let last = stack.last, !ids.contains(last.rule.id) else { return nil }
+        var result = stack.removeLast()
+        while let older = stack.last, !ids.contains(older.rule.id) {
+            var next = stack.removeLast()
+            next.state.lights.merge(result.state.lights) { oldest, _ in oldest }
+            next.target.lights.merge(result.target.lights) { _, latest in latest }
+            if next.state.output.isEmpty {
+                next.state.output = result.state.output
+                next.state.volume = result.state.volume
+                next.state.muted = result.state.muted
+            }
+            if !result.target.output.isEmpty {
+                next.target.output = result.target.output
+                next.target.volume = result.target.volume
+                next.target.muted = result.target.muted
+            }
+            if next.state.input.isEmpty {
+                next.state.input = result.state.input
+                next.state.micMuted = result.state.micMuted
+            }
+            if !result.target.input.isEmpty {
+                next.target.input = result.target.input
+                next.target.micMuted = result.target.micMuted
+            }
+            if !next.state.changesAwake && result.state.changesAwake {
+                next.state.leaveAwake = false
+                next.state.awake = result.state.awake
+                next.state.duration = result.state.duration
+                next.deadline = result.deadline
+                next.limit = result.limit
+            }
+            if result.target.changesAwake { next.awakeRevision = result.awakeRevision }
+            result = next
+        }
+        return result
+    }
+
     private func endAutomation() {
         held = []
         activeRule = nil
-        if let saved = stack.first, !awake.locked { restore(saved) }
+        if let saved = unwind(keeping: []), !awake.locked { restore(saved) }
         stack.removeAll()
     }
 
@@ -619,14 +668,9 @@ final class Workspace: ObservableObject {
         for skipped in candidates.dropFirst() where !priorHeld.contains(skipped.id) {
             log((data.profiles.first { $0.id == skipped.profile }?.name ?? "") + " · " + L("Lower priority"))
         }
-        if let winner, activeRule == winner.id && !winner.momentary { return }
-        if let winner, winner.momentary && activeRule == winner.id { return }
+        if let winner, activeRule == winner.id { return }
         activeRule = winner?.id
-        if let saved = stack.last, !held.contains(saved.rule.id) {
-            var undo = stack.removeLast()
-            while let older = stack.last, !held.contains(older.rule.id) {
-                undo = stack.removeLast()
-            }
+        if let undo = unwind(keeping: held) {
             if winner == nil || winner?.id == stack.last?.rule.id {
                 restore(undo)
                 if !stack.isEmpty { stack[stack.count - 1].awakeRevision = awake.revision }
@@ -712,6 +756,7 @@ final class Workspace: ObservableObject {
         preferredTask?.cancel()
         smartTask?.cancel()
         manualInput = false
+        manualChoice?.cancel()
         manualOutput = false
         manualSound = false
         manualLights = []

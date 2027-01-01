@@ -13,6 +13,6 @@ swiftc -parse-as-library -swift-version 6 -module-cache-path .build/cache Source
 .build/desk-tests
 
 if [[ "${GITHUB_ACTIONS:-}" == true ]]; then
-    swiftc -D INTERFACE_TEST -parse-as-library -swift-version 6 -module-cache-path .build/cache Sources/*.swift Tests/Interface.swift -o .build/interface-tests
+    swiftc -j 3 -D INTERFACE_TEST -parse-as-library -swift-version 6 -module-cache-path .build/cache Sources/*.swift Tests/Interface.swift -o .build/interface-tests
     .build/interface-tests
 fi

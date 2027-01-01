@@ -28,6 +28,7 @@ final class Proximity: NSObject, ObservableObject, @preconcurrency CBCentralMana
     private var selectedBLE: Bool { config.address.hasPrefix("ble:") }
     private var lastSeen = -Double.infinity
     private var selectedRSSI: Int?
+    private var lastCounted = -Double.infinity
     private(set) var preview = false
 
     func discover() {
@@ -48,7 +49,7 @@ final class Proximity: NSObject, ObservableObject, @preconcurrency CBCentralMana
 
     private func scan() {
         let wanted = searching || (selectedBLE && (config.enabled || preview))
-        guard wanted else { central?.stopScan(); return }
+        guard wanted else { if central?.isScanning == true { central?.stopScan() }; return }
         if central == nil { central = CBCentralManager(delegate: self, queue: .main); return }
         guard let central, central.state == .poweredOn, !central.isScanning else { return }
         central.scanForPeripherals(withServices: nil, options: [CBCentralManagerScanOptionAllowDuplicatesKey: true])
@@ -97,6 +98,7 @@ final class Proximity: NSObject, ObservableObject, @preconcurrency CBCentralMana
             samples = 0
             lastSeen = -.infinity
             selectedRSSI = nil
+            lastCounted = -.infinity
         }
         config = next
         self.preview = preview
@@ -132,7 +134,11 @@ final class Proximity: NSObject, ObservableObject, @preconcurrency CBCentralMana
             if !disconnected { signal = Int(device.rawRSSI()) }
         }
         reading = signal.flatMap { (-126 ... -1).contains($0) ? $0 : nil }
-        if reading != nil { samples += 1 } else { samples = 0 }
+        if reading == nil { samples = 0 }
+        else if !selectedBLE || lastSeen > lastCounted {
+            samples = min(3, samples + 1)
+            lastCounted = lastSeen
+        }
         let events: [CGEventType] = [.mouseMoved, .leftMouseDown, .rightMouseDown, .keyDown, .flagsChanged,
                                     .scrollWheel, .leftMouseDragged, .rightMouseDragged, .otherMouseDown]
         let idle = events.map { CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: $0) }.min() ?? 0
@@ -146,7 +152,10 @@ final class Proximity: NSObject, ObservableObject, @preconcurrency CBCentralMana
         else { status = gate.armed ? (gate.since == nil ? L("Nearby") : L("Weak signal")) : L("Move closer to arm") }
     }
 
-    func reset() { gate = DistanceGate(); display(false) }
+    func reset() {
+        gate = DistanceGate()
+        display(false)
+    }
 
     private func display(_ value: Bool) {
         let screens = NSScreen.screens
@@ -210,6 +219,9 @@ struct DistanceSettings: View {
             }
         }
         .onAppear { sensor.configure(desk.distanceConfig, preview: true) }
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.willCloseNotification)) { event in
+            if (event.object as? NSWindow)?.title == "TwinDial" { sensor.endPreview(desk.distanceConfig) }
+        }
         .onDisappear { sensor.endPreview(desk.distanceConfig) }
     }
 }

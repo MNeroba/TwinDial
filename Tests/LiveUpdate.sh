@@ -22,7 +22,15 @@ codesign --verify --deep --strict "$app"
 # A unique preference domain prevents the check from reading or writing user settings.
 cp "$app/Contents/Info.plist" "$work/Info.plist"
 plutil -replace CFBundleIdentifier -string "lv.mneroba.LiveUpdate.$(uuidgen)" "$work/Info.plist"
-swiftc -parse-as-library -swift-version 6 Sources/{Language,Updater}.swift Tests/LiveUpdate.swift \
+updater=Sources/Updater.swift
+if [[ "$baseline" == 0.6.0 ]]; then
+    updater="$work/Updater.swift"
+    curl -fsSL --retry 3 --max-time 45 \
+        https://raw.githubusercontent.com/MNeroba/TwinDial/6bf3b58d3ecd67ebbe5e1f658d853be74bf7fc2f/Sources/Updater.swift -o "$updater"
+    echo "128632b54a111f7ee5d836fd3e665e7da21c08ccfd5fd98e4bb16636a260971a  $updater" | shasum -a 256 -c -
+    echo 'Using the original 0.6.0 updater and bundled installer'
+fi
+swiftc -parse-as-library -swift-version 6 Sources/Language.swift "$updater" Tests/LiveUpdate.swift \
     -Xlinker -sectcreate -Xlinker __TEXT -Xlinker __info_plist -Xlinker "$work/Info.plist" -o "$work/check"
 (cd "$work" && ./check "${1:-}" "$baseline")
 unset GH_TOKEN

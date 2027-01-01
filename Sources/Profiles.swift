@@ -35,6 +35,7 @@ struct DeskProfile: Identifiable, Codable, Equatable {
         }
         if input.isEmpty || (input == snapshot.input && micMuted == nil) { old.clearInput() }
         if old.micMuted == false { old.micMuted = nil }
+        old.allowUnmute = false
         old.leaveAwake = !changesAwake
         return old
     }
@@ -116,7 +117,7 @@ struct DeskRule: Identifiable, Codable, Equatable {
             guard rule.matches(current) else { return false }
             if held.contains(rule.id) && !rule.momentary { return true }
             if let previous, rule.fires(previous: previous, current: current) { return true }
-            return recheck && (rule.persistent || (rule.conditions.count == 1 && rule.first.resumable && !rule.momentary))
+            return recheck && rule.persistent
         }.sorted { lhs, rhs in
             lhs.element.rank == rhs.element.rank ? lhs.offset < rhs.offset : lhs.element.rank > rhs.element.rank
         }.map(\.element)
@@ -140,12 +141,6 @@ struct RuleCondition: Codable, Equatable, Identifiable {
         switch trigger {
         case .audio, .audioOff, .screen, .screenOff, .app, .quit, .process, .exit, .ac, .battery, .time: true
         default: false
-        }
-    }
-    var resumable: Bool {
-        switch trigger {
-        case .audioOff, .screenOff, .exit, .quit, .battery: return false
-        default: return true
         }
     }
     var valid: Bool {
@@ -283,7 +278,7 @@ struct DistanceGate {
         let close = valid.map { $0 >= config.threshold + 8 } ?? false
         if close || (config.disconnect && !disconnected && valid == nil) { armed = true }
         near = close ? near + 1 : 0
-        if idle < 1 || near >= 2 || (valid == nil && !(disconnected && config.disconnect)) {
+        if idle < 1.5 || near >= 2 || (valid == nil && !(disconnected && config.disconnect)) {
             dimmed = false
             since = nil
         }
