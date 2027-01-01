@@ -102,6 +102,7 @@ enum Language {
         "Get started": ("Начать", "Sākt"),
         "Skip": ("Пропустить", "Izlaist"),
         "Control brightness, audio and sleep from the menu bar.": ("Управляйте яркостью, звуком и режимом сна из строки меню.", "Pārvaldiet spilgtumu, skaņu un miega režīmu izvēļņu joslā."),
+        "CPU by app": ("Нагрузка CPU по приложению", "CPU pēc lietotnes"),
         "AC connected": ("Питание подключено", "Pievienota strāva"),
         "AC disconnected": ("Питание отключено", "Atvienota strāva"),
         "Add rule": ("Добавить правило", "Pievienot kārtulu"),

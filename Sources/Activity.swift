@@ -96,3 +96,22 @@ struct DownloadProbe: Sendable {
         return failed ? .unavailable : .idle
     }
 }
+
+// proc_pidinfo reports cumulative task CPU time. One saturated core is 100%.
+struct TaskCPU: Sendable {
+    let ticks: UInt64
+    let time: Double
+
+    static func read(_ pid: Int32) -> Self? {
+        var info = proc_taskinfo()
+        let size = Int32(MemoryLayout<proc_taskinfo>.size)
+        guard pid > 0, proc_pidinfo(pid, PROC_PIDTASKINFO, 0, &info, size) == size else { return nil }
+        return Self(ticks: info.pti_total_user &+ info.pti_total_system, time: ProcessInfo.processInfo.systemUptime)
+    }
+    func percent(since previous: Self) -> Double? {
+        guard ticks >= previous.ticks, time > previous.time else { return nil }
+        var scale = mach_timebase_info_data_t()
+        guard mach_timebase_info(&scale) == KERN_SUCCESS, scale.denom > 0 else { return nil }
+        return Double(ticks - previous.ticks) * Double(scale.numer) / Double(scale.denom) / (time - previous.time) / 1e7
+    }
+}

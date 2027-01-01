@@ -14,6 +14,7 @@ enum AwakeMode: String, Codable, CaseIterable {
 enum SessionLimit: Equatable {
     case none, power, process(Int32, String), downloads(URL)
     case folders([URL])
+    case taskCPU(Int32, String, Int, Int)
     case activity(network: Bool, threshold: Int, grace: Int)
 
     var title: String {
@@ -22,6 +23,7 @@ enum SessionLimit: Equatable {
         case .power: return L("On AC power")
         case .process(_, let name): return name
         case .downloads, .folders: return L("Downloads")
+        case .taskCPU(_, let name, _, _): return "CPU · " + name
         case .activity(let network, _, _): return network ? L("Network") : "CPU"
         }
     }
@@ -36,7 +38,7 @@ enum SessionLimit: Equatable {
         switch self {
         case .none: return true
         case .power: return Self.pluggedIn
-        case .process(let pid, _): return pid > 0 && (kill(pid, 0) == 0 || errno == EPERM)
+        case .process(let pid, _), .taskCPU(let pid, _, _, _): return pid > 0 && (kill(pid, 0) == 0 || errno == EPERM)
         case .activity: return true
         case .folders(let urls): return urls.contains { SessionLimit.downloads($0).valid() }
         case .downloads(let url):
@@ -236,6 +238,7 @@ final class KeepAwake: NSObject, ObservableObject {
         if condition != .none {
             monitor = Task { [weak self] in
                 var sample: ActivitySample?
+                var previousCPU: TaskCPU?
                 while !Task.isCancelled {
                     do { try await Task.sleep(for: .seconds(3)) } catch { return }
                     if case .activity(let network, let threshold, let grace) = condition {
@@ -256,6 +259,22 @@ final class KeepAwake: NSObject, ObservableObject {
                         }
                         sample = current
                         if now - self.lastBusy >= Double(grace) { self.finish(L("Activity ended")); return }
+                    } else if case .taskCPU(let pid, _, let threshold, let grace) = condition {
+                        guard let self else { return }
+                        guard condition.valid() else { self.finish(L("Session ended")); return }
+                        guard let current = TaskCPU.read(pid) else {
+                            self.lastBusy = ProcessInfo.processInfo.systemUptime
+                            previousCPU = nil
+                            self.detail = L("Measurement unavailable")
+                            continue
+                        }
+                        if let previousCPU, let rate = current.percent(since: previousCPU) {
+                            if rate >= Double(threshold) { self.lastBusy = current.time }
+                            let left = max(0, grace - Int(current.time - self.lastBusy))
+                            self.detail = String(format: "%.1f%% CPU", rate) + " · " + L("Idle time") + " \(left) s"
+                            if left == 0 { self.finish(L("Activity ended")); return }
+                        }
+                        previousCPU = current
                     } else if !folders.isEmpty {
                         guard let self else { return }
                         let old = self.downloadProbe, grace = Double(self.idleSeconds)
@@ -387,6 +406,15 @@ struct AwakeRow: View {
                     }
                     Button("CPU ≥ \(awake.cpuThreshold)%") {
                         awake.start(limit: .activity(network: false, threshold: awake.cpuThreshold, grace: awake.idleSeconds))
+                    }
+                    Menu(L("CPU by app")) {
+                        ForEach(NSWorkspace.shared.runningApplications.filter { $0.activationPolicy == .regular },
+                                id: \.processIdentifier) { app in
+                            let name = app.localizedName ?? String(app.processIdentifier)
+                            Button(name) {
+                                awake.start(limit: .taskCPU(app.processIdentifier, name, awake.cpuThreshold, awake.idleSeconds))
+                            }
+                        }
                     }
                     if awake.active { Divider(); Button(L("Stop"), action: awake.stop) }
                 } label: {

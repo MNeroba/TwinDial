@@ -118,7 +118,12 @@ struct AudioTests {
         audio.select(speakers)
         check(switches.count == 3 && audio.error != nil, "Reused object ID with different UID")
         audio.select(dell)
-        try await Task.sleep(for: .milliseconds(100))
+        // The confirmation task first has to run on the main actor. Wait for its
+        // result under CI load, preserving the injected 40 ms timeout.
+        let deadline = ContinuousClock.now.advanced(by: .seconds(2))
+        while audio.pending != nil && ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
         check(audio.pending == nil && audio.current == usb && audio.error != nil, "Unconfirmed switch times out")
         active = fixed
         audio.refresh()

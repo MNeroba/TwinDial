@@ -236,3 +236,17 @@ check(fresh.selectedMode == .system && fresh.preference == .display, "Profile ov
 fresh.stop()
 check(fresh.selectedMode == .display, "Return to manual mode after profile")
 print("Passed: \(count)")
+
+let downloadTest = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+try FileManager.default.createDirectory(at: downloadTest, withIntermediateDirectories: false)
+defer { try? FileManager.default.removeItem(at: downloadTest) }
+let partialDownload = downloadTest.appendingPathComponent("TwinDial.part")
+try Data([1]).write(to: partialDownload)
+var downloads = DownloadProbe()
+check(downloads.check([downloadTest], now: 0, grace: 60) == .busy, "Initial partial download")
+try Data([1, 2]).write(to: partialDownload)
+check(downloads.check([downloadTest], now: 50, grace: 60) == .busy, "Progress extends idle budget")
+check(downloads.check([downloadTest], now: 115, grace: 60) == .idle, "Stale download")
+check(downloads.check([downloadTest.appendingPathComponent("missing")], now: 120, grace: 60) == .unavailable, "Folder missing")
+check(TaskCPU.read(getpid()) != nil, "Task CPU sample")
+print("Download progress and PID activity checks passed")

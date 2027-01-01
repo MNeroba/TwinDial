@@ -98,7 +98,10 @@ final class Workspace: ObservableObject {
             if oldValue.rules != data.rules || oldValue.automation != data.automation {
                 previous = nil
                 recheck = true
-                held = []
+                held = held.filter { id in
+                    guard let prior = oldValue.rules.first(where: { $0.id == id }) else { return false }
+                    return data.rules.contains(prior)
+                }
                 if !data.automation || !data.rules.contains(where: \.enabled) { endAutomation() }
             }
         }
@@ -203,6 +206,7 @@ final class Workspace: ObservableObject {
         audio.$current.dropFirst().sink { [weak self] out in
             guard let self, self.lastOutput != out?.id else { return }
             self.lastOutput = out?.id
+            self.manualInput = false
             self.battery = ""
             self.nextBattery = .distantPast
             self.restoredVolume = out != nil && self.profileOutput == out?.id.uid
@@ -219,26 +223,29 @@ final class Workspace: ObservableObject {
             }
             let preferred = self.data.preferences.perDevice?[out.id.uid]?.input ??
                 (out.transport == .bluetooth ? self.data.preferences.smartMic : "")
-            if !preferred.isEmpty && self.profileInput == nil && !self.switchingProfile {
+            if !preferred.isEmpty && self.profileInput == nil {
                 self.smartTask = Task { [weak self] in
                     do { try await Task.sleep(for: .milliseconds(900)) } catch { return }
                     guard let self, self.audio.current?.id == out.id, !self.awake.locked,
-                          self.profileInput == nil, !self.switchingProfile else { return }
+                          self.profileInput == nil, !self.manualInput else { return }
                     self.refreshInputs()
                     if let mic = self.inputs.first(where: {  $0.id.uid == preferred }),
-                       self.input?.id != mic.id { self.selectMic(mic, manual: false) }
+                       self.input?.id != mic.id,
+                       self.micMuted != true || AudioOutputInfo.inputMuted(mic) == true {
+                        self.selectMic(mic, manual: false)
+                    }
                 }
             }
         }.store(in: &bindings)
         audio.$level.dropFirst().sink { [weak self] level in
-            guard let self, let out = self.audio.current, !out.transport.isDisplay, self.restoredVolume else { return }
+            guard let self, let out = self.audio.current, !out.transport.isDisplay, self.restoredVolume, !self.switchingProfile else { return }
             self.remember(level?.volume, for: out)
         }.store(in: &bindings)
     }
 
     private func levelChanged(_ value: Float?, output: AudioOutput, panel: Panel? = nil) {
         guard let value, audio.current?.id == output.id, !awake.locked else { return }
-        guard !restoredVolume else { remember(value, for: output); return }
+        guard !restoredVolume else { if !switchingProfile { remember(value, for: output) }; return }
         guard audio.canControl(output), !switchingProfile, !restoring else { return }
         let options = data.preferences
         let cap = options.limit(for: output.id.uid, headphones: output.transport == .bluetooth || output.transport == .headphones)
@@ -597,12 +604,14 @@ final class Workspace: ObservableObject {
         if current.output != target.output { prior.clearAudio() }
         if let v = target.volume, abs(v - (current.volume ?? -1)) > 0.036 { prior.volume = nil }
         if let m = target.muted, m != current.muted { prior.muted = nil }
+        if prior.output == current.output && prior.volume == nil && prior.muted == nil { prior.clearAudio() }
         if current.input != target.input || (target.micMuted != nil && current.micMuted != target.micMuted) {
             prior.clearInput()
         }
         if awake.revision != saved.awakeRevision { prior.leaveAwake = true }
         if saved.deadline.map({ $0 <= Date() }) == true { prior.awake = nil }
         prior.seconds = nil
+        prior.name = data.profiles.first(where: { $0.id == saved.highlighted })?.name ?? L("Restored")
         apply(prior, automatic: true, end: saved.deadline, limit: saved.limit)
         last = saved.highlighted
         expected = data.profiles.first { $0.id == last }
@@ -668,7 +677,11 @@ final class Workspace: ObservableObject {
         for skipped in candidates.dropFirst() where !priorHeld.contains(skipped.id) {
             log((data.profiles.first { $0.id == skipped.profile }?.name ?? "") + " · " + L("Lower priority"))
         }
-        if let winner, activeRule == winner.id { return }
+        if let winner, activeRule == winner.id {
+            if let prior = stack.last, prior.rule.id == winner.id, prior.rule != winner {
+                stack.removeLast()
+            } else { return }
+        }
         activeRule = winner?.id
         if let undo = unwind(keeping: held) {
             if winner == nil || winner?.id == stack.last?.rule.id {
@@ -691,13 +704,16 @@ final class Workspace: ObservableObject {
                 baseline.lights[key] = v
                 if plan.lights[key] == nil { plan.lights[key] = v }
             }
-            if !old.state.output.isEmpty && baseline.output == old.target.output {
+            if !old.state.output.isEmpty && baseline.output == old.target.output &&
+                (old.target.volume.map { abs($0 - (baseline.volume ?? -1)) < 0.036 } ?? true) &&
+                (old.target.muted == nil || old.target.muted == baseline.muted) {
                 baseline.output = old.state.output
                 baseline.volume = old.state.volume
                 baseline.muted = old.state.muted
                 if plan.output.isEmpty { plan.output = baseline.output; plan.volume = baseline.volume; plan.muted = baseline.muted }
             }
-            if !old.state.input.isEmpty && baseline.input == old.target.input {
+            if !old.state.input.isEmpty && baseline.input == old.target.input &&
+                (old.target.micMuted == nil || old.target.micMuted == baseline.micMuted) {
                 baseline.input = old.state.input
                 baseline.micMuted = old.state.micMuted
                 if plan.input.isEmpty { plan.input = baseline.input; plan.micMuted = baseline.micMuted }
@@ -882,7 +898,11 @@ final class Workspace: ObservableObject {
                     if manualSound { return }
                     if out.transport.isDisplay {
                         if p.volume == nil { return }
-                        if let index = out.displayIndex(in: controls.panels.map(\.name)), let v = p.volume {
+                        if let index = out.displayIndex(in: controls.panels.map(\.name)), let value = p.volume {
+                            let cap = data.preferences.limit(for: p.output, headphones: false)
+                            let v = (switched || automatic) ? min(value, cap) : value
+                            expected?.volume = v
+                            if !stack.isEmpty && stack.last?.target.id == p.id { stack[stack.count - 1].target.volume = v }
                             let panel = controls.panels[index]
                             if !panel.checkingSound && panel.volume != nil {
                                 panel.setSound(v)
@@ -891,6 +911,7 @@ final class Workspace: ObservableObject {
                                     guard !Task.isCancelled, !manualSound, !awake.locked else { return }
                                 }
                                 if !panel.soundSettled || abs((panel.volume ?? -1) - v) > 0.036 { problem(L("Volume unconfirmed")) }
+                                else { remember(v, for: out) }
                                 return
                             }
                         }
