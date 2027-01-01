@@ -17,6 +17,12 @@ struct InterfaceTests {
         if app.applicationIconImage == nil { app.applicationIconImage = NSImage(size: NSSize(width: 32, height: 32)) }
         precondition(StatusIcon.standard.isTemplate && !StatusIcon.active.isTemplate)
         precondition(StatusIcon.active.size == StatusIcon.standard.size)
+        let full = CGRect(x: -1440, y: 0, width: 1440, height: 900)
+        let shade = DisplayShade(frame: full)
+        precondition(shade.frame == full && shade.ignoresMouseEvents && !shade.canBecomeKey)
+        precondition(shade.level.rawValue > NSWindow.Level.statusBar.rawValue)
+        precondition(shade.level.rawValue > NSWindow.Level.mainMenu.rawValue)
+        print("Full-frame click-through shade above menu bar passed")
         let controls = Controls()
         let awake = KeepAwake(power: PowerRequest(acquire: { _ in 1 }, release: { _ in true }))
         let desk = Workspace(controls, awake)
@@ -26,6 +32,8 @@ struct InterfaceTests {
                             extra: [RuleCondition(trigger: .ac)], days: [2,3,4,5,6], priority: 10,
                             restore: true, endMinute: 360)
         desk.data = DeskData(profiles: [profile], rules: [rule])
+        desk.data.preferences.dimming.select("ble:watch", name: "Apple Watch")
+        desk.data.preferences.dimming.apply(SignalCalibration(desk: -52, away: -76, threshold: -68, returnThreshold: -60))
         desk.input = AudioOutput(id: .init(object: 1234, uid: "test"), name: "Test input", transport: .usb)
         desk.inputs = [desk.input!]
         desk.gain = 0.3

@@ -110,6 +110,37 @@ struct WorkspaceTests {
         precondition(gate.dimmed)
         gate.sample(nil, disconnected: true, idle: 0, now: 146, config: fallback)
         precondition(!gate.dimmed, "Input immediately restores light")
+        var atDesk = CalibrationRun(away: false, started: 0)
+        var atDoor = CalibrationRun(away: true, started: 10)
+        for t in 0..<10 {
+            atDesk.observe(t == 1 ? -96 : -52, at: Double(t))
+            atDoor.observe(-52, at: Double(10 + t))
+        }
+        precondition(atDoor.window.count == 0, "Exclude the walk")
+        atDoor.observe(127, at: 20)
+        atDoor.observe(-76, at: 20)
+        atDoor.observe(-76, at: 20)
+        precondition(atDoor.window.count == 1 && !atDoor.window.usable)
+        for t in 21...30 { atDoor.observe(t == 22 ? -50 : -76, at: Double(t)) }
+        precondition(atDoor.window.count == 10)
+        let fit = SignalCalibration.fit(desk: atDesk.window, away: atDoor.window)!
+        precondition(fit.desk == -52 && fit.away == -76 && fit.threshold == -68 && fit.returnThreshold == -60)
+        precondition(SignalCalibration.fit(desk: atDoor.window, away: atDesk.window) == nil)
+        precondition(SignalCalibration.fit(desk: atDesk.window, away: atDesk.window) == nil)
+        var custom = ProximityOptions()
+        custom.select("ble:watch", name: "Apple Watch")
+        custom.apply(fit)
+        custom.select("airpods", name: "AirPods")
+        precondition(custom.calibration == nil && custom.threshold == -75)
+        custom.select("ble:watch", name: "Apple Watch")
+        precondition(custom.returnThreshold == -60 && custom.threshold == -68)
+        var saved = DeskData()
+        saved.preferences.dimming = custom
+        let restored = try DeskStore.decode(JSONEncoder().encode(saved))
+        precondition(restored.preferences.dimming == custom)
+        custom.forget()
+        precondition(custom.calibrations?.isEmpty == true)
+        print("Calibration timing, signal quality, thresholds and per-device storage passed")
         let domain = "TwinDial.Test." + UUID().uuidString
         let defaults = UserDefaults(suiteName: domain)!
         defer { defaults.removePersistentDomain(forName: domain) }

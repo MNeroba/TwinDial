@@ -73,6 +73,32 @@ final class Panel: ObservableObject, Identifiable {
     private var savedVolume: Float?
     private var lastService: UInt64?
     private var overlay: NSWindow?
+    private var awayID: UUID?
+    private var needsRefresh = false
+
+    func reserveBrightness() -> AwayBrightness? {
+        guard active, awayID == nil, lightSettled, probe == nil, brightness > 0 else { return nil }
+        let token = UUID()
+        let valid = { [weak self] in self?.awayID == token && self?.active == true }
+        let release = { [weak self] in
+            guard let self, self.awayID == token else { return }
+            self.awayID = nil
+            if self.needsRefresh {
+                self.needsRefresh = false
+                self.refresh(rebind: true)
+            }
+        }
+        if route == .ddc, let bus, bus.isBound {
+            awayID = token
+            return .ddc(bus, valid: valid, release: release)
+        }
+        if route == .hdr || route == .dim && native.canChangeBrightness(for: id) {
+            awayID = token
+            return .native(id, provider: native, valid: valid, release: release)
+        }
+        return nil
+    }
+
     private var probe: Task<Void, Never>?
     private var generation = 0
     private var active = true
@@ -122,16 +148,7 @@ final class Panel: ObservableObject, Identifiable {
     private func dim(_ value: Float) {
         guard value < 0.999, let screen else { hideOverlay(); return }
         if overlay == nil {
-            let window = NSWindow(contentRect: screen.frame, styleMask: .borderless, backing: .buffered, defer: false)
-            window.ignoresMouseEvents = true
-            window.isOpaque = false
-            window.hasShadow = false
-            window.backgroundColor = .black
-            window.level = NSWindow.Level(rawValue: NSWindow.Level.statusBar.rawValue - 1)
-            window.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle, .fullScreenAuxiliary]
-            window.isReleasedWhenClosed = false
-            window.setAccessibilityElement(false)
-            overlay = window
+            overlay = DisplayShade(frame: screen.frame)
         }
         overlay?.setFrame(screen.frame, display: false)
         overlay?.alphaValue = CGFloat(1 - value) * 0.90
@@ -155,6 +172,7 @@ final class Panel: ObservableObject, Identifiable {
     func refresh(rebind: Bool = false, automatic: Bool = false) {
         guard active else { return }
         if let overlay, let screen { overlay.setFrame(screen.frame, display: false) }
+        if awayID != nil { needsRefresh = true; return }
         let rebind = rebind || bus?.isBound == false
         let nowHDR = native.isHDREnabled(for: id)
         let changed = hdr != nowHDR
@@ -271,7 +289,13 @@ final class Panel: ObservableObject, Identifiable {
 
     private func enqueue(_ change: Change, for level: Level, feedback: ((Float?) -> Void)? = nil) {
         guard active, !deferredRebind else { return }
+        var change = change
         if level === light {
+            if awayID != nil {
+                if case .step(let delta) = change { change = .absolute(brightness + delta) }
+                awayID = nil
+                needsRefresh = false
+            }
             if native.isHDREnabled(for: id) != hdr { refresh(rebind: true) }
         } else if volume == nil || bus == nil { return }
         if case .absolute(let value) = change {

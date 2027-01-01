@@ -23,7 +23,15 @@ final class Proximity: NSObject, ObservableObject, @preconcurrency CBCentralMana
     private var config = ProximityOptions()
     private var loop: Task<Void, Never>?
     private var search: Task<Void, Never>?
-    private var shades: [NSWindow] = []
+    let displays = AwayDisplays()
+    @Published private(set) var progress = ""
+    @Published private(set) var result = ""
+    @Published private(set) var deskSample: SignalCalibration.Window?
+    @Published private(set) var measuring = false
+    private var run: CalibrationRun?
+    private var collecting = false
+    var saveCalibration: (String, SignalCalibration) -> Void = { _,_ in }
+    private var shuttingDown = false
     private var now: Double { ProcessInfo.processInfo.systemUptime }
     private var selectedBLE: Bool { config.address.hasPrefix("ble:") }
     private var lastSeen = -Double.infinity
@@ -94,7 +102,12 @@ final class Proximity: NSObject, ObservableObject, @preconcurrency CBCentralMana
     }
 
     func configure(_ next: ProximityOptions, preview: Bool = false) {
-        guard next != config || self.preview != preview else { return }
+        guard !shuttingDown, next != config || self.preview != preview else { return }
+        if config.address != next.address || !preview {
+            deskSample = nil
+            result = ""
+            cancelMeasurement()
+        }
         loop?.cancel()
         if config.address != next.address || (!next.enabled && !preview) {
             samples = 0
@@ -136,10 +149,15 @@ final class Proximity: NSObject, ObservableObject, @preconcurrency CBCentralMana
             if !disconnected { signal = Int(device.rawRSSI()) }
         }
         reading = signal.flatMap { (-126 ... -1).contains($0) ? $0 : nil }
+        let fresh = !selectedBLE || lastSeen > lastCounted
         if reading == nil { samples = 0 }
         else if !selectedBLE || lastSeen > lastCounted {
             samples = min(3, samples + 1)
             lastCounted = lastSeen
+        }
+        if let run {
+            measure(run, signal: fresh ? reading : nil, timestamp: selectedBLE ? lastSeen : now)
+            return
         }
         let events: [CGEventType] = [.mouseMoved, .leftMouseDown, .rightMouseDown, .keyDown, .flagsChanged,
                                     .scrollWheel, .leftMouseDragged, .rightMouseDragged, .otherMouseDown]
@@ -165,32 +183,80 @@ final class Proximity: NSObject, ObservableObject, @preconcurrency CBCentralMana
         else { status = gate.armed ? (gate.since == nil ? L("Nearby") : L("Weak signal")) : L("Move closer to arm") }
     }
 
+    func calibrate(away: Bool) {
+        guard preview, !measuring, !config.address.isEmpty, !away || deskSample != nil else { return }
+        reset()
+        if !away { deskSample = nil }
+        result = ""
+        progress = L(away ? "Walk away" : "Measuring at desk") + " · 10 s"
+        collecting = !away
+        measuring = true
+        run = CalibrationRun(away: away, started: now)
+    }
+
+    private func measure(_ current: CalibrationRun, signal: Int?, timestamp: Double) {
+        var next = current
+        let time = now
+        if time < next.begin {
+            progress = L("Walk away") + " · \(Int(ceil(next.begin - time))) s"
+            return
+        }
+        if !collecting {
+            collecting = true
+            NSSound.beep()
+        }
+        next.observe(signal, at: timestamp)
+        run = next
+        if time < next.finish {
+            progress = L(next.away ? "Measuring away" : "Measuring at desk") +
+                " · \(Int(ceil(next.finish - time))) s · " + L("Samples") + " \(next.window.count)"
+            return
+        }
+        cancelMeasurement()
+        NSSound.beep()
+        guard next.window.usable else {
+            result = L("Too few fresh readings. Retry with a connected device.")
+            return
+        }
+        if !next.away {
+            deskSample = next.window
+            result = L("At desk") + " · \(next.window.percentile(0.5)) dBm"
+            return
+        }
+        guard let deskSample, let value = SignalCalibration.fit(desk: deskSample, away: next.window) else {
+            result = L("Signals overlap. Move farther away and repeat the second step.")
+            return
+        }
+        result = L("Calibration saved")
+        saveCalibration(config.address, value)
+    }
+
+    func cancelMeasurement() {
+        run = nil
+        measuring = false
+        progress = ""
+    }
+
     func reset() {
         gate = DistanceGate()
         display(false)
     }
 
-    private func display(_ value: Bool) {
-        let screens = NSScreen.screens
-        guard dark != value || (value && shades.map(\.frame) != screens.map(\.frame)) else { return }
-        for shade in shades { shade.orderOut(nil) }
-        shades = []
-        dark = value
-        guard value else { return }
-        for screen in screens {
-            let w = NSWindow(contentRect: screen.frame, styleMask: .borderless, backing: .buffered, defer: false)
-            w.isOpaque = false
-            w.hasShadow = false
-            w.ignoresMouseEvents = true
-            w.backgroundColor = .black
-            w.alphaValue = CGFloat(min(90, max(10, config.opacity))) / 100
-            w.level = NSWindow.Level(rawValue: NSWindow.Level.statusBar.rawValue - 1)
-            w.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle, .fullScreenAuxiliary]
-            w.setAccessibilityElement(false)
-            w.orderFrontRegardless()
-            shades.append(w)
-        }
+    func shutdown() async {
+        shuttingDown = true
+        loop?.cancel()
+        search?.cancel()
+        if central?.isScanning == true { central?.stopScan() }
+        cancelMeasurement()
+        reset()
+        await displays.finish()
     }
+
+    private func display(_ value: Bool) {
+        if dark != value { dark = value }
+        if value { displays.show(config.opacity) } else { displays.hide() }
+    }
+
 }
 
 struct DistanceSettings: View {
@@ -200,26 +266,25 @@ struct DistanceSettings: View {
     var body: some View {
         Section(L("Dim when away")) {
             Toggle(L("Dim when away"), isOn: $config.enabled)
-                .disabled(!config.enabled && (config.address.isEmpty || (sensor.samples < 3 && !config.disconnect)))
+                .disabled(sensor.measuring || !config.enabled && (config.address.isEmpty || (sensor.samples < 3 && !config.disconnect)))
             Menu {
                 ForEach(sensor.choices) { device in
                     Button(device.title + (device.signal.map { " · \($0) dBm" } ?? "")) {
-                        var next = ProximityOptions()
-                        next.address = device.id
-                        next.name = device.title
-                        config = next
+                        config.select(device.id, name: device.title)
                     }
                 }
-            } label: { Text(config.name.isEmpty ? L("Select…") : config.name) }.disabled(sensor.choices.isEmpty)
+            } label: { Text(config.name.isEmpty ? L("Select…") : config.name) }.disabled(sensor.choices.isEmpty || sensor.measuring)
             Button(sensor.searching ? L("Scanning…") : L("Find AirPods, Apple Watch or other devices")) {
                 sensor.discover()
-            }.disabled(sensor.searching)
+            }.disabled(sensor.searching || sensor.measuring)
             Text(L("Choose a named device. Apple Watch requires a visible, stable Bluetooth signal. No signal never means away."))
                 .font(.caption).foregroundStyle(.secondary)
             if !sensor.status.isEmpty {
                 Label(sensor.status + (sensor.reading.map { " · \($0) dBm" } ?? ""), systemImage: "antenna.radiowaves.left.and.right")
             }
             if !config.address.isEmpty {
+                CalibrationControls(sensor: sensor, config: $config)
+                Group {
                 Stepper(L("Weak signal") + " · \(config.threshold) dBm", value: $config.threshold, in: -95 ... -45)
                 Stepper(L("Delay") + " · \(config.delay) s", value: $config.delay, in: 10...120, step: 5)
                 Stepper(L("Dimming") + " · \(config.opacity)%", value: $config.opacity, in: 10...90, step: 5)
@@ -228,7 +293,8 @@ struct DistanceSettings: View {
                 }
                 Text(L("Requires inactivity. Move the mouse or press a key to restore all displays."))
                     .font(.caption).foregroundStyle(.secondary)
-                Button(L("Forget device")) { config = ProximityOptions() }
+                Button(L("Forget device")) { config.forget() }
+                }.disabled(sensor.measuring)
             }
         }
         .onAppear { sensor.configure(desk.distanceConfig, preview: true) }
@@ -236,5 +302,46 @@ struct DistanceSettings: View {
             if (event.object as? NSWindow)?.title == "TwinDial" { sensor.endPreview(desk.distanceConfig) }
         }
         .onDisappear { sensor.endPreview(desk.distanceConfig) }
+    }
+}
+
+private struct CalibrationControls: View {
+    @ObservedObject var sensor: Proximity
+    @Binding var config: ProximityOptions
+    var body: some View {
+        VStack(alignment: .leading, spacing: 7) {
+            Label(L("Automatic calibration"), systemImage: "sensor.tag.radiowaves.forward").font(.headline)
+            Text(L("Stay at your desk for 10 s. Then start step 2 here. Take the device with you within 10 s and stay there for 10 s between the two tones."))
+                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            if sensor.measuring {
+                HStack {
+                    ProgressView().controlSize(.small)
+                    Text(sensor.progress).monospacedDigit()
+                    Spacer()
+                    Button(L("Cancel")) { sensor.cancelMeasurement() }
+                }
+            } else {
+                HStack {
+                    Button("1. " + L("At desk")) { sensor.calibrate(away: false) }
+                        .disabled(sensor.reading == nil)
+                    Button("2. " + L("Away")) { sensor.calibrate(away: true) }
+                        .disabled(sensor.deskSample == nil)
+                }
+                if !sensor.result.isEmpty {
+                    Text(sensor.result).font(.callout).fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            if let c = config.calibration {
+                Text(L("At desk") + " \(c.desk) dBm · " + L("Away") + " \(c.away) dBm")
+                    .font(.caption).foregroundStyle(.secondary)
+                if c.threshold != config.threshold {
+                    Button(L("Use calibrated threshold")) { config.threshold = c.threshold }.disabled(sensor.measuring)
+                }
+            }
+            Text(L("Dim") + " ≤ \(config.threshold) dBm · " + L("Restore") + " ≥ \(config.returnThreshold) dBm")
+                .font(.caption).monospacedDigit()
+            Text(L("Hardware first. Software covers the entire screen if needed."))
+                .font(.caption).foregroundStyle(.secondary)
+        }.padding(.vertical, 4)
     }
 }

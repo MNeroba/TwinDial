@@ -328,6 +328,15 @@ final class MenuBarController: NSObject, NSApplicationDelegate, NSPopoverDelegat
         }.store(in: &observers)
     }
 
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard desk.proximity.displays.busy else { return .terminateNow }
+        Task { @MainActor in
+            await desk.proximity.shutdown()
+            sender.reply(toApplicationShouldTerminate: true)
+        }
+        return .terminateLater
+    }
+
     func applicationWillTerminate(_ notification: Notification) {
         desk.meter.stop()
         desk.flush()

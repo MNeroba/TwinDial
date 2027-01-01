@@ -240,7 +240,26 @@ struct RecoveryTests {
         await wire.external(.brightness, 5)
         small.adjust(0.1) { confirmedLight = $0 }
         try await eventually("external brightness releases shade") { confirmedLight == 0.6 }
+        let lease = small.reserveBrightness()!
+        let physical = await lease.dim(75)
+        let reduced = await wire.levels[.brightness]
+        precondition(physical && reduced == 2 && small.brightness == 0.6, "Keep temporary brightness out of profiles")
+        let didReturn = await lease.restore()
+        let normal = await wire.levels[.brightness]
+        precondition(didReturn && normal == 6)
+        let changed = small.reserveBrightness()!
+        _ = await changed.dim(75)
+        await wire.external(.brightness, 4)
+        _ = await changed.restore()
+        let manualLevel = await wire.levels[.brightness]
+        precondition(manualLevel == 4, "Respect manual hardware changes")
+        await wire.external(.brightness, 0)
+        let minimum = small.reserveBrightness()!
+        let canDim = await minimum.dim(75)
+        precondition(!canDim, "At hardware minimum use software")
+        _ = await minimum.restore()
         small.retire()
+        print("Verified temporary physical brightness, restoration and minimum fallback")
         print("Recovery tests passed")
     }
 }

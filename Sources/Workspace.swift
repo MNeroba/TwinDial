@@ -309,6 +309,7 @@ final class Workspace: ObservableObject {
     func wakeUp() {
         previous = nil
         proximity.reset()
+        updateDistance()
         recheck = data.preferences.wake
     }
 
@@ -354,6 +355,15 @@ final class Workspace: ObservableObject {
         let loaded = DeskStore.load(.standard)
         data = loaded.0
         welcome = first
+        proximity.displays.controls = controls
+        proximity.displays.onFailure = { [weak self] name in
+            self?.message = name + " · " + L("Check display brightness")
+        }
+        proximity.saveCalibration = { [weak self] id, result in
+            guard let self, self.data.preferences.dimming.address == id else { return }
+            self.data.preferences.dimming.apply(result)
+            self.flush()
+        }
         if loaded.1 { message = L("Settings recovery used. Check profiles.") }
         updateDistance()
         controls.onManual = { [weak self] panel, sound in
@@ -372,6 +382,19 @@ final class Workspace: ObservableObject {
         awake.completion = { [weak self] reason in
             if self?.data.preferences.notify == true { Notices.send(reason) }
         }
+        for name in [NSWorkspace.willSleepNotification, NSWorkspace.screensDidSleepNotification,
+                     NSWorkspace.sessionDidResignActiveNotification] {
+            NSWorkspace.shared.notificationCenter.publisher(for: name)
+                .sink { [weak self] _ in
+                    self?.proximity.endPreview(ProximityOptions())
+                }.store(in: &bindings)
+        }
+        for name in [NSWorkspace.screensDidWakeNotification, NSWorkspace.sessionDidBecomeActiveNotification] {
+            NSWorkspace.shared.notificationCenter.publisher(for: name)
+                .sink { [weak self] _ in self?.updateDistance() }.store(in: &bindings)
+        }
+        NotificationCenter.default.publisher(for: NSApplication.didChangeScreenParametersNotification)
+            .sink { [weak self] _ in self?.proximity.reset() }.store(in: &bindings)
         NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didWakeNotification)
             .sink { [weak self] _ in Task { @MainActor in self?.wakeUp() } }.store(in: &bindings)
         awake.$locked.dropFirst().sink { [weak self] locked in

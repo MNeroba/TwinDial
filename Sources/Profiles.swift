@@ -265,6 +265,32 @@ struct ProximityOptions: Codable, Equatable {
     var delay = 20
     var opacity = 75
     var disconnect = false
+    var calibrations: [String: SignalCalibration]?
+    var calibration: SignalCalibration? { calibrations?[address] }
+    var returnThreshold: Int {
+        if let c = calibration, c.threshold == threshold { return c.returnThreshold }
+        return threshold + 8
+    }
+
+    mutating func select(_ id: String, name: String) {
+        guard id != address else { self.name = name; return }
+        enabled = false
+        disconnect = false
+        address = id
+        self.name = name
+        threshold = calibration?.threshold ?? -75
+    }
+    mutating func apply(_ value: SignalCalibration) {
+        guard !address.isEmpty, value.valid else { return }
+        var records = calibrations ?? [:]
+        records[address] = value
+        calibrations = records
+        threshold = value.threshold
+    }
+    mutating func forget() {
+        calibrations?[address] = nil
+        select("", name: "")
+    }
 }
 
 // A nearby reading arms the detector. Missing RSSI never counts as weak signal.
@@ -275,7 +301,7 @@ struct DistanceGate {
     var near = 0
     mutating func sample(_ signal: Int?, disconnected: Bool, idle: Double, now: Double, config: ProximityOptions) {
         let valid = signal.flatMap { (-126 ... -1).contains($0) ? $0 : nil }
-        let close = valid.map { $0 >= config.threshold + 8 } ?? false
+        let close = valid.map { $0 >= config.returnThreshold } ?? false
         if valid == nil && !disconnected { armed = false }
         if close || (config.disconnect && !disconnected && valid == nil) { armed = true }
         near = close ? near + 1 : 0
@@ -317,6 +343,7 @@ enum DeskStore {
               (15...600).contains(o.grace), (5...95).contains(o.cpu), (1...5000).contains(o.network),
               (10...120).contains(o.dimming.delay), (-95 ... -45).contains(o.dimming.threshold),
               (10...90).contains(o.dimming.opacity),
+              (o.dimming.calibrations ?? [:]).values.allSatisfy(\.valid),
               (o.perDevice ?? [:]).values.allSatisfy({ (0...100).contains($0.cap ?? 0) })
         else { throw CocoaError(.fileReadCorruptFile) }
         return data
