@@ -1,7 +1,7 @@
 name: TwinDial macOS
 on:
   push:
-    branches: [main, 'release/**']
+    branches: [main]
   pull_request:
   workflow_dispatch:
 permissions:
@@ -53,3 +53,24 @@ jobs:
           gh release download "v$version" --dir check
           (cd check && sha256sum --check *.sha256)
           gh release view "v$version" --json url,assets
+
+  live-update:
+    needs: [verify, publish]
+    if: >-
+      !cancelled() && github.ref == 'refs/heads/main' && github.event_name != 'pull_request' &&
+      needs.verify.result == 'success' && (needs.publish.result == 'success' || needs.publish.result == 'skipped')
+    runs-on: macos-26
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Check the published update from TwinDial 0.5.0
+        env:
+          PUBLISHED: ${{ needs.publish.result }}
+        run: |
+          expected=""
+          if [[ "$PUBLISHED" == success ]]; then
+            expected=$(plutil -extract CFBundleShortVersionString raw Info.plist)
+          fi
+          bash Tests/LiveUpdate.sh "$expected"

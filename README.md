@@ -250,6 +250,10 @@ The installer verifies the signature, backs up an existing installation, install
 
 After the build, run `bash Tools/package.sh` on macOS with Python 3 installed. Packaging installs dmgbuild 1.6.7 in a local virtual environment, exercises the update helper on temporary copies, creates the disk image, mounts it read-only and verifies both the app signature and the Applications shortcut. Output files and SHA-256 checksums go into `.build/release/`.
 
+### Verify the public update channel
+
+Run `bash Tests/LiveUpdate.sh` on macOS to test the upgrade from the published 0.5.0 build. The test checks the pinned baseline ZIP, uses the scheduled updater to find the latest stable release, verifies its download and tests installation on quit with the original 0.5.0 helper. It checks both the installed version and the signed backup in a temporary directory. Pass a version such as `0.5.1` to require that exact release. The test never opens either app or replaces your installed copy.
+
 ## License
 
 [GPL-3.0-or-later](LICENSE). TwinDial includes adapted code from [OpenDisplay](https://github.com/aquitaine/OpenDisplay). See [NOTICE](NOTICE) for attribution and the upstream revision.
