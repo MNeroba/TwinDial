@@ -76,8 +76,8 @@ final class Panel: ObservableObject, Identifiable {
     private var awayID: UUID?
     private var needsRefresh = false
 
-    func reserveBrightness() -> AwayBrightness? {
-        guard active, awayID == nil, lightSettled, probe == nil, brightness > 0 else { return nil }
+    func reserveBrightness(alternate: Bool = false) -> AwayBrightness? {
+        guard active, awayID == nil, lightSettled, probe == nil, brightness >= 0 else { return nil }
         let token = UUID()
         let valid = { [weak self] in self?.awayID == token && self?.active == true }
         let release = { [weak self] in
@@ -88,11 +88,13 @@ final class Panel: ObservableObject, Identifiable {
                 self.refresh(rebind: true)
             }
         }
-        if route == .ddc, let bus, bus.isBound {
+        let useBus = alternate ? route == .hdr : route == .ddc
+        if useBus, let bus, bus.isBound {
             awayID = token
             return .ddc(bus, valid: valid, release: release)
         }
-        if route == .hdr || route == .dim && native.canChangeBrightness(for: id) {
+        let useNative = alternate ? route == .ddc : route == .hdr || route == .dim
+        if useNative && native.canChangeBrightness(for: id) {
             awayID = token
             return .native(id, provider: native, valid: valid, release: release)
         }

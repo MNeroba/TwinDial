@@ -12,10 +12,11 @@
 </p>
 
 <p align="center">
-  <strong><a href="https://github.com/MNeroba/TwinDial/releases/download/v0.6.1/TwinDial-0.6.1-macos-arm64.dmg">Download TwinDial 0.6.1 · DMG</a></strong> ·
-  <a href="https://github.com/MNeroba/TwinDial/releases/tag/v0.6.1">Release notes &amp; checksum</a> ·
+  <strong><a href="https://github.com/MNeroba/TwinDial/releases/download/v0.6.2/TwinDial-0.6.2-macos-arm64.dmg">Download TwinDial 0.6.2 · DMG</a></strong> ·
+  <a href="https://github.com/MNeroba/TwinDial/releases/tag/v0.6.2">Release notes &amp; checksum</a> ·
   <a href="#profiles">Profiles</a> ·
   <a href="#automation">Automation</a> ·
+  <a href="#dim-when-away">Calibration</a> ·
   <a href="#install">Install</a> ·
   <a href="#architecture">Architecture</a> ·
   <a href="#troubleshooting">Troubleshooting</a>
@@ -23,24 +24,19 @@
 
 **TwinDial** controls external monitor brightness, sound, microphone input and sleep from the macOS menu bar. Save your setup as a profile, then switch with a click, a keyboard shortcut or an automation rule.
 
-### New in 0.6.1
+### New in 0.6.2
 
-| Where | What changed |
-|---|---|
-| [Dim when away](#dim-when-away) | Try automatic dimming with AirPods or a discoverable named Bluetooth LE device such as an Apple Watch. Requires a usable signal on your Mac. |
-| [Automation](#automation) | Distinguish events from ongoing states, inspect a rule before acting, and return to lower-priority schedules. |
-| [Profiles](#profiles) | Keep a manual mute, leave a timer alone, duplicate profiles and pin favorites. |
-| [Audio](#sound-and-microphone) | Choose an initial volume limit and microphone for each output. Expand the microphone row for gain and live levels. |
-| [Keep Awake](#keep-awake) | Monitor download progress, a specific network interface or CPU activity in one app. |
-| Settings | Inspect device capabilities, copy a report without device names and transfer settings as JSON. |
+- **[Two-point Bluetooth calibration](#dim-when-away).** Measure your signal at the desk and at the doorway. TwinDial gives you ten seconds to walk away before recording the second sample. Each device has its own dim and return thresholds.
+- **[Hardware dimming first](#how-dimming-works).** TwinDial reads each display, reduces brightness using native macOS controls or DDC/CI, then checks the result. At minimum brightness or when hardware control fails, a click-through shade covers the entire screen, including the menu bar.
+- **Extra Dim** now covers the menu bar as well.
 
-The first run migrates 0.5.x and 0.6.0 settings to a separate store. The previous store stays intact for a downgrade. Older versions do not see new edits. Bluetooth dimming is off by default.
+Existing profiles, manual thresholds and update settings carry over from 0.6.1. Dimming is off by default for new installations and when selecting a different device.
 
 ## Install
 
 Requires **macOS 14 or later** on **Apple silicon**. Quit other apps that intercept display keys before launching TwinDial.
 
-1. [Download the Apple silicon DMG](https://github.com/MNeroba/TwinDial/releases/download/v0.6.1/TwinDial-0.6.1-macos-arm64.dmg) and quit any running copy of TwinDial.
+1. [Download the Apple silicon DMG](https://github.com/MNeroba/TwinDial/releases/download/v0.6.2/TwinDial-0.6.2-macos-arm64.dmg) and quit any running copy of TwinDial.
 2. Open the disk image and drag **TwinDial** onto **Applications**. Replace any previous copy, eject the disk image and launch TwinDial from Applications.
 3. For media keys, allow TwinDial in **System Settings → Privacy & Security → Accessibility**. After an update, you may need to remove the old entry and add the app again. Sliders work without this permission.
 
@@ -50,17 +46,17 @@ Requires **macOS 14 or later** on **Apple silicon**. Quit other apps that interc
 <details>
 <summary>Verify the downloaded DMG</summary>
 
-Download the [SHA-256 file](https://github.com/MNeroba/TwinDial/releases/download/v0.6.1/TwinDial-0.6.1-macos-arm64.dmg.sha256) into the same folder as the disk image. In that folder, run
+Download the [SHA-256 file](https://github.com/MNeroba/TwinDial/releases/download/v0.6.2/TwinDial-0.6.2-macos-arm64.dmg.sha256) into the same folder as the disk image. In that folder, run
 
 ```sh
-shasum -a 256 -c TwinDial-0.6.1-macos-arm64.dmg.sha256
+shasum -a 256 -c TwinDial-0.6.2-macos-arm64.dmg.sha256
 ```
 
 The result should end in `OK`.
 
 </details>
 
-**Privacy.** Settings and automation data stay on the Mac. TwinDial listens to media events and registers chosen shortcuts without collecting typed text. Input selection and mute use Core Audio properties. The opt-in microphone meter computes signal levels locally while visible and discards audio buffers. CPU and network sessions use aggregate system counters. Download sessions inspect file names, sizes and modification times in the selected folders. Bluetooth charge detection uses the local system report. Process rules inspect executable names while active or during a rule preview. Proximity discovery uses local Bluetooth APIs. Only the chosen device identifier, label and preferences are saved. The live signal is not logged. Update checks and downloads connect to GitHub. No profiles, device lists or process names are included in these requests.
+**Privacy.** Settings and automation data stay on the Mac. TwinDial listens to media events and registers chosen shortcuts without collecting typed text. Input selection and mute use Core Audio properties. The opt-in microphone meter computes signal levels locally while visible and discards audio buffers. CPU and network sessions use aggregate system counters. Download sessions inspect file names, sizes and modification times in the selected folders. Bluetooth charge detection uses the local system report. Process rules inspect executable names while active or during a rule preview. Proximity discovery uses local Bluetooth APIs. Calibration stores per-device identifiers, median readings and thresholds locally. Individual signal samples stay in memory. **Forget device** removes the selected calibration. Exported settings include saved calibration data. Update checks and downloads connect to GitHub. No profiles, device lists or process names are included in these requests.
 
 **Uninstall.** Disable **Open at login** if enabled, quit TwinDial and remove the app.
 
@@ -183,12 +179,34 @@ Open **Settings → Automation → Add rule**, choose a saved profile, then choo
 
 ### Dim when away
 
-This optional automation uses signal strength (RSSI), not distance in metres. It does not lock the Mac. It draws removable, click-through overlays on all screens, including the built-in display. Hardware brightness, Extra Dim and sleep settings are unchanged.
+Use **Settings → Automation → Dim when away** to dim your displays when you leave with a Bluetooth device. The Mac must also be idle. This feature estimates proximity from signal strength (RSSI) and does not lock your Mac.
 
-1. Open **Settings → Automation → Dim when away** and click **Find AirPods, Apple Watch or other devices**. Allow Bluetooth if prompted. Search lasts 18 seconds.
-2. Select your device. For AirPods, try the paired entry while connected. For Apple Watch, look for a named **LE** entry. Confirm that the reading changes as you move away. Check the identifier suffix when names repeat.
-3. Enable dimming after stable readings. Start with **−75 dBm**, **20 s**, **75%**. The device must first read at least 8 dB above the threshold (−67 dBm by default). Choose a threshold between your desk and away readings.
-4. Sustained weak signal and Mac inactivity are both required. Moving the mouse, using the keyboard or returning close to the desk restores the screen. Pausing automation removes the overlay.
+1. Click **Find AirPods, Apple Watch or other devices** and allow Bluetooth access. The search lasts 18 seconds. Select connected AirPods or a named Apple Watch **LE** entry. If names repeat, check the identifier suffix and the live signal.
+2. Wear the device as usual. Click **1. At desk** and stay at the Mac for 10 seconds.
+3. **While still at the Mac**, click **2. Away**. Walk to the spot where you want dimming to start, taking the selected device with you. The first 10 seconds are for walking and are excluded from the measurement. Stay there for the next 10 seconds between the two system sounds. You can then return to the Mac.
+4. Check the displayed thresholds and turn on **Dim when away**. Keep the settings window open on the Automation tab during both measurements. Repeat for each device you use. Switching devices recalls its calibration and requires enabling dimming again.
+
+| Phase after pressing **2. Away** | Action |
+|---|---|
+| 0–10 s | Walk to the target location. |
+| 10–20 s | Stay there. TwinDial samples the signal and saves a successful calibration. |
+| After 20 s | Review the result at your desk. |
+
+**Signal quality.** Each measurement needs at least four fresh readings spanning five seconds. Repeated BLE packets from the same observation are excluded. The gap between the weaker quartile at the desk and the stronger quartile away must be at least 8 dB. If the readings overlap, move farther away and repeat step 2. A failed or cancelled calibration leaves the previous thresholds intact.
+
+For example, steady readings of −52 dBm at the desk and −76 dBm at the door give a dim threshold of −68 dBm and a return threshold of −60 dBm. **Use calibrated threshold** restores the saved value after a manual adjustment. Without calibration the defaults are −75 dBm to dim and −67 dBm to return. The default delay is 20 seconds and the reduction is 75%.
+
+#### How dimming works
+
+TwinDial first needs a nearby reading. A consistently weak signal and Mac inactivity must both last for the configured delay. A stronger signal, mouse or keyboard activity, pausing automation or quitting normally restores the displays.
+
+| Display | First choice | Fallback |
+|---|---|---|
+| Built-in or supported Apple display | Native brightness, where available | Full-screen shade |
+| External HDR display | Native HDR control when available, otherwise the detected DDC/CI route | Full-screen shade |
+| External SDR display | DDC/CI or supported native control | Full-screen shade |
+
+A 75% reduction takes a hardware setting of 32% to about 8%. A screen already at 0% uses a software shade. The shade covers the full screen and lets clicks pass through. The setting controls the brightness value, so the perceived change varies by display. Normal profile values stay separate from the temporary adjustment. TwinDial checks the live hardware level before restoring and leaves a newer manual change alone. If a monitor loses power or disconnects during restoration, check its brightness after reconnecting.
 
 **Compatibility.** This Mac-only feature uses [IOBluetooth raw RSSI](https://developer.apple.com/documentation/iobluetooth/iobluetoothdevice/rawrssi%28%29) and [Core Bluetooth advertisements](https://developer.apple.com/documentation/corebluetooth/cbcentralmanagerdelegate/centralmanager%28_%3Adiddiscover%3Aadvertisementdata%3Arssi%3A%29). Apple Watch can be invisible, unnamed or change identifiers. TwinDial cannot infer wrist detection or reliably identify an anonymous watch. If the device is absent or the signal is unavailable, choose another device. A missing or invalid sample cannot trigger dimming. **Also dim on disconnection** is an explicit fallback for paired devices only. Switching AirPods to a phone or closing their case may also trigger that fallback. Only one device is monitored at a time.
 
@@ -306,7 +324,7 @@ After the build, run `bash Tools/package.sh` on macOS with Python 3 installed. P
 
 ### Verify the public update channel
 
-Run `bash Tests/LiveUpdate.sh` on macOS to test the upgrade from the published 0.5.0 build. The test checks the pinned baseline ZIP, uses the scheduled updater to find the latest stable release, verifies its download and tests installation on quit with the original 0.5.0 helper. It checks both the installed version and the signed backup in a temporary directory. Pass a version such as `0.6.1` to require that exact release. The second argument selects 0.5.0, 0.5.1 or 0.6.0. Release CI checks all three. For 0.6.0 the test also compiles the original pinned updater source. Earlier baselines exercise the current lookup with their original bundle version and installer. The test never opens either app or replaces your installed copy.
+Run `bash Tests/LiveUpdate.sh` on macOS to test the upgrade from the published 0.5.0 build. The test checks the pinned baseline ZIP, uses the scheduled updater to find the latest stable release, verifies its download and tests installation on quit with the original 0.5.0 helper. It checks both the installed version and the signed backup in a temporary directory. Pass a version such as `0.6.2` to require that exact release. The second argument selects 0.5.0, 0.5.1, 0.6.0 or 0.6.1. Release CI checks all four. For 0.6.0 and 0.6.1 the test verifies the updater source against the pinned baseline before compiling it. Earlier baselines exercise the current lookup with their original bundle version and installer. The test never opens either app or replaces your installed copy.
 
 ## License
 

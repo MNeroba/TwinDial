@@ -299,12 +299,12 @@ struct DistanceGate {
     var dimmed = false
     var since: TimeInterval?
     var near = 0
-    mutating func sample(_ signal: Int?, disconnected: Bool, idle: Double, now: Double, config: ProximityOptions) {
+    mutating func sample(_ signal: Int?, disconnected: Bool, idle: Double, now: Double, config: ProximityOptions, fresh: Bool = true) {
         let valid = signal.flatMap { (-126 ... -1).contains($0) ? $0 : nil }
         let close = valid.map { $0 >= config.returnThreshold } ?? false
         if valid == nil && !disconnected { armed = false }
         if close || (config.disconnect && !disconnected && valid == nil) { armed = true }
-        near = close ? near + 1 : 0
+        if fresh || valid == nil { near = close ? near + 1 : 0 }
         if disconnected && !config.disconnect { armed = false }
         if idle < 1.5 || near >= 2 || (valid == nil && !(disconnected && config.disconnect)) {
             dimmed = false

@@ -25,8 +25,14 @@ cp "$app/Contents/Info.plist" "$work/Info.plist"
 plutil -replace CFBundleIdentifier -string "lv.mneroba.LiveUpdate.$(uuidgen)" "$work/Info.plist"
 updater=Sources/Updater.swift
 if [[ "$baseline" == 0.6.1 ]]; then
-    # The updater is unchanged in 0.6.2. Verify it against the published baseline.
-    echo "5f4b79e56bfd41ba568cc8939f5cd4924fa1149e881169abd5c22b204a6cf677  $updater" | shasum -a 256 -c -
+    # Use the local source only while byte-identical to the released updater.
+    source_digest=5f4b79e56bfd41ba568cc8939f5cd4924fa1149e881169abd5c22b204a6cf677
+    if [[ "$(shasum -a 256 "$updater" | cut -d ' ' -f1)" != "$source_digest" ]]; then
+        updater="$work/Updater.swift"
+        curl -fsSL --retry 3 --max-time 45 \
+            https://raw.githubusercontent.com/MNeroba/TwinDial/0d5734cf3898e1f5fd922b8334d8c7664918a89e/Sources/Updater.swift -o "$updater"
+    fi
+    echo "$source_digest  $updater" | shasum -a 256 -c -
     echo 'Using the original 0.6.1 updater and bundled installer'
 elif [[ "$baseline" == 0.6.0 ]]; then
     updater="$work/Updater.swift"

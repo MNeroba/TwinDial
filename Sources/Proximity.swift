@@ -151,7 +151,7 @@ final class Proximity: NSObject, ObservableObject, @preconcurrency CBCentralMana
         reading = signal.flatMap { (-126 ... -1).contains($0) ? $0 : nil }
         let fresh = !selectedBLE || lastSeen > lastCounted
         if reading == nil { samples = 0 }
-        else if !selectedBLE || lastSeen > lastCounted {
+        else if fresh {
             samples = min(3, samples + 1)
             lastCounted = lastSeen
         }
@@ -172,7 +172,7 @@ final class Proximity: NSObject, ObservableObject, @preconcurrency CBCentralMana
                     effective.disconnect = false
                 }
             }
-            gate.sample(reading, disconnected: disconnected, idle: idle, now: now, config: effective)
+            gate.sample(reading, disconnected: disconnected, idle: idle, now: now, config: effective, fresh: fresh)
             display(gate.dimmed)
         }
         if dark { status = L("Dimmed") }
@@ -201,7 +201,7 @@ final class Proximity: NSObject, ObservableObject, @preconcurrency CBCentralMana
             progress = L("Walk away") + " · \(Int(ceil(next.begin - time))) s"
             return
         }
-        if !collecting {
+        if !collecting && time < next.finish {
             collecting = true
             NSSound.beep()
         }
@@ -214,7 +214,7 @@ final class Proximity: NSObject, ObservableObject, @preconcurrency CBCentralMana
         }
         cancelMeasurement()
         NSSound.beep()
-        guard next.window.usable else {
+        guard next.window.usable, time - next.finish < 3 else {
             result = L("Too few fresh readings. Retry with a connected device.")
             return
         }
@@ -285,15 +285,15 @@ struct DistanceSettings: View {
             if !config.address.isEmpty {
                 CalibrationControls(sensor: sensor, config: $config)
                 Group {
-                Stepper(L("Weak signal") + " · \(config.threshold) dBm", value: $config.threshold, in: -95 ... -45)
-                Stepper(L("Delay") + " · \(config.delay) s", value: $config.delay, in: 10...120, step: 5)
-                Stepper(L("Dimming") + " · \(config.opacity)%", value: $config.opacity, in: 10...90, step: 5)
-                if !config.address.hasPrefix("ble:") {
-                    Toggle(L("Also dim on disconnection"), isOn: $config.disconnect)
-                }
-                Text(L("Requires inactivity. Move the mouse or press a key to restore all displays."))
-                    .font(.caption).foregroundStyle(.secondary)
-                Button(L("Forget device")) { config.forget() }
+                    Stepper(L("Weak signal") + " · \(config.threshold) dBm", value: $config.threshold, in: -95 ... -45)
+                    Stepper(L("Delay") + " · \(config.delay) s", value: $config.delay, in: 10...120, step: 5)
+                    Stepper(L("Dimming") + " · \(config.opacity)%", value: $config.opacity, in: 10...90, step: 5)
+                    if !config.address.hasPrefix("ble:") {
+                        Toggle(L("Also dim on disconnection"), isOn: $config.disconnect)
+                    }
+                    Text(L("Requires inactivity. Move the mouse or press a key to restore all displays."))
+                        .font(.caption).foregroundStyle(.secondary)
+                    Button(L("Forget device")) { config.forget() }
                 }.disabled(sensor.measuring)
             }
         }

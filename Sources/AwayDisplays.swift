@@ -31,7 +31,7 @@ final class AwayDisplays {
             session.operation = Task { [weak self, weak session] in
                 await previous?.value
                 guard let self, let session, self.sessions[id] === session else { return }
-                let hardware: AwayBrightness?
+                var hardware: AwayBrightness?
                 let panel = self.controls?.panels.first { $0.id == id }
                 if CGDisplayIsBuiltin(id) != 0 {
                     hardware = .native(id, provider: Self.native, valid: {
@@ -44,12 +44,18 @@ final class AwayDisplays {
                     }
                     hardware = panel?.reserveBrightness()
                 }
-                if let hardware {
-                    session.hardware = hardware
-                    let confirmed = await hardware.dim(reduction) { self.sessions[id] === session }
+                for attempt in 0...1 {
+                    guard let channel = hardware else { break }
+                    session.hardware = channel
+                    let confirmed = await channel.dim(reduction) { self.sessions[id] === session }
                     if confirmed || self.sessions[id] !== session { return }
-                    if !(await hardware.restore()) { self.onFailure(screen.localizedName) }
+                    let unchanged = channel.valid()
+                    let restored = await channel.restore()
                     session.hardware = nil
+                    guard self.sessions[id] === session else { return }
+                    if !restored && unchanged { self.onFailure(screen.localizedName) }
+                    guard attempt == 0, !channel.atMinimum, restored, unchanged else { break }
+                    hardware = panel?.reserveBrightness(alternate: true)
                 }
                 guard self.sessions[id] === session, NSScreen.screens.contains(where: { $0.displayID == id }) else { return }
                 let shade = DisplayShade(frame: screen.frame)

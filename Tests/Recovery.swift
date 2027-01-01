@@ -95,6 +95,10 @@ struct RecoveryTests {
         let frame = LevelDisplay.frame(in: left)
         precondition(frame.midX == left.midX && frame.minY == left.minY + 140 && left.contains(frame))
         print("On-screen level, mute and placement checks passed")
+        let example = AwayBrightness.Reading(0.32, units: 100)!
+        precondition(example.target(reduction: 75) == 0.08 && AwayBrightness.Reading(0)?.target(reduction: 75) == nil)
+        let nativeFloor = AwayBrightness.Reading(0.12)!
+        precondition(nativeFloor.target(reduction: 90) == 0.03)
         let wire = Transport.shared
         let delays: [Duration] = [.milliseconds(120), .milliseconds(150)]
         let p = Panel(id: 1, name: "SDR", retryDelays: delays)

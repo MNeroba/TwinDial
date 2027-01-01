@@ -47,6 +47,7 @@ final class AwayBrightness {
     let write: (Float, Int) async -> Bool
     let valid: () -> Bool
     let release: () -> Void
+    private(set) var atMinimum = false
     private var original: Reading?
     private var target: Float = 0
 
@@ -82,7 +83,11 @@ final class AwayBrightness {
 
     func dim(_ reduction: Int, stillAway: () -> Bool = { true }) async -> Bool {
         guard valid(), stillAway(), let before = await read(),
-              valid(), stillAway(), let next = before.target(reduction: reduction) else { return false }
+              valid(), stillAway() else { return false }
+        guard let next = before.target(reduction: reduction) else {
+            atMinimum = true
+            return false
+        }
         original = before
         target = next
         // A failed acknowledgement may still have reached the panel.
@@ -90,7 +95,9 @@ final class AwayBrightness {
         for delay in [80, 160, 260] {
             guard valid() else { return false }
             try? await Task.sleep(for: .milliseconds(delay))
-            if let actual = await read(), actual.units == before.units, actual.matches(next) {
+            if let actual = await read(), actual.units == before.units, valid(),
+               actual.value < before.value - before.tolerance,
+               abs(actual.value - next) <= max(before.tolerance, 0.025) {
                 target = actual.value
                 return true
             }
