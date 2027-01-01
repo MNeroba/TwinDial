@@ -80,6 +80,7 @@ enum Language {
         "Microphone unavailable": ("Микрофон недоступен", "Mikrofons nav pieejams"),
         "Mode": ("Режим", "Režīms"),
         "Mute": ("Выключить звук", "Izslēgt skaņu"),
+        "Unmute microphone": ("Включить микрофон", "Ieslēgt mikrofonu"),
         "Mute microphone": ("Отключить микрофон", "Izslēgt mikrofonu"),
         "Muted": ("Без звука", "Skaņa izslēgta"),
         "Name": ("Название", "Nosaukums"),

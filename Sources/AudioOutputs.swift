@@ -34,8 +34,7 @@ final class AudioOutputs: ObservableObject {
     var name: String { current.map(label) ?? L("Choose audio output") }
 
     func label(_ output: AudioOutput) -> String {
-        guard devices.filter({ $0.name == output.name }).count > 1 else { return output.name }
-        return "\(output.name) · #\(output.id.object)"
+        output.menuName(in: devices)
     }
 
     func start() {

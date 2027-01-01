@@ -113,50 +113,61 @@ private struct MonitorVolume: View {
     }
 }
 
-private struct OutputMenu: View {
-    @ObservedObject var audio: AudioOutputs
+private struct AudioDeviceMenu: View {
+    enum Direction { case input, output }
+    let direction: Direction
+    let devices: [AudioOutput]
+    let current: AudioOutput?
+    var switching = false
+    let select: (AudioOutput) -> Void
     @State private var settingsUnavailable = false
+
+    private var title: String {
+        direction == .input ? L("Microphone") : L("Audio output")
+    }
+
+    private var name: String {
+        current?.menuName(in: devices) ?? (direction == .input ? L("None") : L("Choose audio output"))
+    }
 
     var body: some View {
         Menu {
-            let devices = audio.devices
             if devices.isEmpty {
-                Text(L("No connected outputs"))
+                Text(direction == .input ? L("Microphone unavailable") : L("No connected outputs"))
             } else {
-                Picker(L("Output"), selection: Binding(
-                    get: { audio.current?.id },
+                Picker(title, selection: Binding(
+                    get: { current?.id },
                     set: { id in
-                        if let selected = devices.first(where: { $0.id == id }) {
-                            audio.select(selected)
-                        }
+                        guard id != current?.id, let device = devices.first(where: { $0.id == id }) else { return }
+                        select(device)
                     }
                 )) {
-                    if !devices.contains(where: { $0.id == audio.current?.id }) {
-                        Text(audio.current?.name ?? L("No active output"))
-                            .tag(audio.current?.id).disabled(true)
+                    if !devices.contains(where: { $0.id == current?.id }) {
+                        Text(current?.name ?? (direction == .input ? L("None") : L("No active output")))
+                            .tag(current?.id).disabled(true)
                     }
                     ForEach(devices) { device in
-                        Label(audio.label(device), systemImage: device.transport.icon)
+                        Label(device.menuName(in: devices), systemImage: device.transport.icon)
                             .tag(Optional(device.id))
                     }
                 }
                 .pickerStyle(.inline)
-                .disabled(audio.pending != nil)
+                .disabled(switching)
             }
-            Divider()
-            Button {
-                // A media-player route picker controls its player. Sound settings
-                // also lists AirPlay receivers not yet connected as Mac outputs.
-                let urls = ["x-apple.systempreferences:com.apple.Sound-Settings.extension?output",
-                            "x-apple.systempreferences:com.apple.preference.sound?output"]
-                settingsUnavailable = !urls.compactMap(URL.init(string:)).contains { NSWorkspace.shared.open($0) }
-            } label: {
-                Label(L("AirPlay & Sound Settings…"), systemImage: "airplayaudio")
+            if direction == .output {
+                Divider()
+                Button {
+                    let urls = ["x-apple.systempreferences:com.apple.Sound-Settings.extension?output",
+                                "x-apple.systempreferences:com.apple.preference.sound?output"]
+                    settingsUnavailable = !urls.compactMap(URL.init(string:)).contains { NSWorkspace.shared.open($0) }
+                } label: {
+                    Label(L("AirPlay & Sound Settings…"), systemImage: "airplayaudio")
+                }
             }
         } label: {
             HStack(spacing: 4) {
-                Image(systemName: audio.current?.transport.icon ?? "speaker.wave.2")
-                Text(audio.name).lineLimit(1).truncationMode(.middle)
+                Image(systemName: current?.transport.icon ?? (direction == .input ? "mic" : "speaker.wave.2"))
+                Text(name).lineLimit(1).truncationMode(.middle)
             }
             .font(.callout)
             .foregroundStyle(.secondary)
@@ -164,9 +175,9 @@ private struct OutputMenu: View {
         .menuStyle(.borderlessButton)
         .menuIndicator(.visible)
         .fixedSize(horizontal: false, vertical: true)
-        .accessibilityLabel(L("Audio output"))
-        .accessibilityValue(audio.name)
-        .help(L("Choose audio output · ") + audio.name)
+        .accessibilityLabel(title)
+        .accessibilityValue(name)
+        .help(title + " · " + name)
         .alert(L("Open System Settings → Sound → Output to choose an AirPlay device."),
                isPresented: $settingsUnavailable) { Button("OK") {} }
     }
@@ -203,7 +214,8 @@ private struct SoundCard: View {
             HStack(spacing: 10) {
                 Text(L("Sound")).font(.headline).fixedSize()
                 Spacer(minLength: 0)
-                OutputMenu(audio: audio)
+                AudioDeviceMenu(direction: .output, devices: audio.devices, current: audio.current,
+                                switching: audio.pending != nil, select: audio.select)
             }
             Group {
                 if let pending = audio.pending {
@@ -246,31 +258,25 @@ private extension View {
 
 private struct MicrophoneRow: View {
     @ObservedObject var desk: Workspace
+
     var body: some View {
-        VStack(spacing: 6) {
-            Divider()
-            HStack {
-                Button { desk.expanded.toggle(); desk.refreshInputs() } label: {
-                    Label(L("Microphone"), systemImage: desk.expanded ? "chevron.down" : "chevron.right")
-                }.buttonStyle(.plain)
-                Spacer()
-                if let mic = desk.input {
-                    Text(mic.name).lineLimit(1).truncationMode(.middle)
-                    if let muted = desk.micMuted {
-                        Button { desk.setMic(mic, !muted) } label: {
-                            Image(systemName: muted ? "mic.slash.fill" : "mic.fill")
-                                .foregroundStyle(muted ? Color.orange : Color.teal)
-                        }.buttonStyle(.plain).help(muted ? L("Unmute") : L("Mute"))
-                    }
+        Divider()
+        HStack(spacing: 10) {
+            Text(L("Microphone")).font(.headline).fixedSize()
+            if let mic = desk.input, let muted = desk.micMuted {
+                let action = muted ? L("Unmute microphone") : L("Mute microphone")
+                Button { desk.setMic(mic, !muted) } label: {
+                    Image(systemName: muted ? "mic.slash.fill" : "mic.fill")
+                        .foregroundStyle(muted ? Color.orange : Color.teal)
+                        .frame(width: 20, height: 20).contentShape(Rectangle())
                 }
-            }.font(.callout).foregroundStyle(.secondary)
-            if desk.expanded {
-                Picker(L("Microphone"), selection: Binding(get: { desk.input?.id }, set: { id in
-                    if let mic = desk.inputs.first(where: { $0.id == id }) { desk.selectMic(mic) }
-                })) {
-                    if desk.input == nil { Text(L("None")).tag(AudioOutput.ID?.none) }
-                    ForEach(desk.inputs) { Text($0.name).tag(Optional($0.id)) }
-                }.labelsHidden()
+                .buttonStyle(.plain)
+                .accessibilityLabel(action)
+                .help(action)
+            }
+            Spacer(minLength: 0)
+            AudioDeviceMenu(direction: .input, devices: desk.inputs, current: desk.input) { mic in
+                desk.selectMic(mic)
             }
         }
     }

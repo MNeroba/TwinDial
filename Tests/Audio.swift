@@ -33,6 +33,8 @@ struct AudioTests {
         let second = device(5, "USB DAC", .usb)
         let remote = device(6, "X27U", .airPlay)
         let fixed = device(7, "Fixed", .other)
+        check(usb.menuName(in: [usb]) == usb.name, "Unique input name stays compact")
+        check(usb.menuName(in: [usb, second]) != second.menuName(in: [usb, second]), "Distinct microphone labels")
         let names = [acer.name, dell.name]
         check(acer.displayIndex(in: names) == 0 && dell.displayIndex(in: names) == 1, "Both display transports")
         check(remote.displayIndex(in: names) == nil, "AirPlay with a display name never drives DDC")

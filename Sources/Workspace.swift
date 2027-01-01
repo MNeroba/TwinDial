@@ -73,7 +73,7 @@ final class Workspace: ObservableObject {
     @Published var input: AudioOutput?
     @Published var micMuted: Bool?
     @Published var battery = ""
-    @Published var expanded = false
+    var panelVisible: () -> Bool = { false }
     @Published var language = UserDefaults.standard.string(forKey: "language") ?? "auto" {
         didSet { UserDefaults.standard.set(language, forKey: "language") }
     }
@@ -94,10 +94,6 @@ final class Workspace: ObservableObject {
         let stored = UserDefaults.standard.data(forKey: Self.key)
         data = stored.flatMap { try? JSONDecoder().decode(DeskData.self, from: $0) } ?? DeskData()
         awake.allowLocked = data.allowLocked
-        awake.preference = data.preferred
-        awake.$preference.dropFirst().sink { [weak self] value in
-            self?.data.preferred = value
-        }.store(in: &bindings)
         controls.$panels.sink { [weak self] panels in
             guard let self else { return }
             for panel in panels { panel.extended = !self.data.standard.contains(panel.deskKey) }
@@ -202,7 +198,7 @@ final class Workspace: ObservableObject {
 
     private func tick() async {
         if data.automaticChecks { updates.scheduled(install: data.automaticInstall) }
-        if expanded && data.showSound && data.showMic { refreshInputs() }
+        if panelVisible() && data.showSound && data.showMic { refreshInputs() }
         guard data.automation, data.rules.contains(where: \.enabled), !awake.locked else {
             previous = nil
             return

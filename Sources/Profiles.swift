@@ -66,6 +66,7 @@ struct DeskData: Codable {
     var linked = false
     var standard = Set<String>()
     var allowLocked = false
+    // Keep the key for 0.5.0 readers. The manual mode now lasts only until relaunch.
     var preferred = AwakeMode.display
     var showSound = true
     var showDisplays = true

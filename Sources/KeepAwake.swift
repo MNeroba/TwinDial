@@ -6,6 +6,9 @@ import IOKit.ps
 enum AwakeMode: String, Codable, CaseIterable {
     case display = "Mac + displays"
     case system = "Mac only"
+
+    var icon: String { self == .display ? "display.2" : "laptopcomputer" }
+    var alternate: AwakeMode { self == .display ? .system : .display }
 }
 
 enum SessionLimit: Equatable {
@@ -74,7 +77,7 @@ struct PowerRequest {
 final class KeepAwake: NSObject, ObservableObject {
     @Published private(set) var interval: AwakeInterval?
     @Published private(set) var error: String?
-    @Published var preference: AwakeMode = .display
+    @Published private(set) var preference: AwakeMode = .display
     @Published private(set) var mode: AwakeMode = .display
     @Published private(set) var limit: SessionLimit = .none
     @Published private(set) var locked = false
@@ -116,13 +119,25 @@ final class KeepAwake: NSObject, ObservableObject {
         if mode != .system || !allowLocked { stop() }
     }
 
+    var selectedMode: AwakeMode { active ? mode : preference }
+
+    func toggleMode() {
+        let next = selectedMode.alternate
+        if let interval {
+            // Change the assertion without resetting the countdown or its end condition.
+            start(interval, mode: next, limit: limit, until: endDate)
+            guard mode == next else { return }
+        }
+        preference = next
+    }
+
     func toggle() {
         if active { stop() } else { start() }
     }
 
     func start(_ duration: AwakeInterval = .indefinitely, mode requested: AwakeMode? = nil,
                limit condition: SessionLimit = .none, until: Date? = nil) {
-        let next = requested ?? preference
+        let next = requested ?? selectedMode
         guard !locked || (next == .system && allowLocked) else { return }
         guard condition.valid() else {
             error = L("No matching process, download or AC power.")
@@ -220,12 +235,24 @@ struct AwakeRow: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            HStack {
+            HStack(spacing: 8) {
                 Button(action: awake.toggle) {
                     Label(L("Keep Awake"), systemImage: awake.active ? "cup.and.saucer.fill" : "cup.and.saucer")
                         .foregroundStyle(awake.active ? Color.orange : Color.primary)
-                }.buttonStyle(.plain)
-                Spacer()
+                }.buttonStyle(.plain).fixedSize()
+                Spacer(minLength: 0)
+                let mode = awake.selectedMode
+                Button(action: awake.toggleMode) {
+                    Image(systemName: mode.icon)
+                        .font(.system(size: 14, weight: .medium))
+                        .frame(width: 28, height: 24).contentShape(Rectangle())
+                        .background(.primary.opacity(0.08), in: RoundedRectangle(cornerRadius: 6))
+                }
+                .buttonStyle(.plain)
+                .help(L(mode.rawValue) + " → " + L(mode.alternate.rawValue))
+                .accessibilityLabel(L("Mode"))
+                .accessibilityValue(L(mode.rawValue))
+                .accessibilityHint(L(mode.alternate.rawValue))
                 Menu {
                     ForEach(AwakeInterval.allCases, id: \.rawValue) { duration in
                         Button(duration.title) { awake.start(duration) }
@@ -254,20 +281,11 @@ struct AwakeRow: View {
                         Text(awake.active ? (awake.limit == .none ? L("Indefinitely") : awake.limit.title) : L("Timer"))
                             .lineLimit(1)
                     }
-                }.frame(maxWidth: 160)
+                }.frame(minWidth: 85, maxWidth: 140)
                 Toggle(L("Keep Awake"), isOn: Binding(get: { awake.active }, set: { enabled in
                     if enabled != awake.active { awake.toggle() }
                 })).toggleStyle(.switch).labelsHidden().controlSize(.small)
             }
-            Picker(L("Mode"), selection: Binding(get: { awake.active ? awake.mode : awake.preference }, set: { mode in
-                awake.preference = mode
-                if awake.active {
-                    let end = awake.endDate
-                    awake.start(awake.interval ?? .indefinitely, mode: mode, limit: awake.limit, until: end)
-                }
-            })) {
-                ForEach(AwakeMode.allCases, id: \.self) { Text(L($0.rawValue)).tag($0) }
-            }.pickerStyle(.segmented).labelsHidden().controlSize(.small)
             if let error = awake.error { Text(error).font(.caption).foregroundStyle(.orange) }
         }
         .popover(isPresented: $showTime) {

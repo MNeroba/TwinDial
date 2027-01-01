@@ -44,6 +44,11 @@ struct AudioOutput: Identifiable, Equatable {
     let name: String
     let transport: AudioOutputTransport
 
+    func menuName(in devices: [AudioOutput]) -> String {
+        guard devices.contains(where: { $0.id != id && $0.name == name }) else { return name }
+        return "\(name) · #\(id.object)"
+    }
+
     func displayIndex(in names: [String]) -> Int? {
         transport.isDisplay ? Dial.audioIndex(name, names: names) : nil
     }

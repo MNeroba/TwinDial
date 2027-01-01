@@ -252,7 +252,7 @@ struct ProfileEditor: View {
                 if !profile.input.isEmpty && !desk.inputs.contains(where: { $0.id.uid == profile.input }) {
                     Text(L("Disconnected")).tag(profile.input)
                 }
-                ForEach(desk.inputs) { Text($0.name).tag($0.id.uid) }
+                ForEach(desk.inputs) { Text($0.menuName(in: desk.inputs)).tag($0.id.uid) }
             }.onChange(of: profile.input) { profile.micMuted = nil }
             if let mic = desk.inputs.first(where: { $0.id.uid == profile.input }), AudioOutputInfo.inputMuted(mic) != nil {
                 mutePicker(L("Mute microphone"), $profile.micMuted)

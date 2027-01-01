@@ -191,6 +191,7 @@ final class MenuBarController: NSObject, NSApplicationDelegate {
     private var observation: AnyCancellable?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        desk.panelVisible = { [weak self] in self?.panel.isShown == true }
         desk.settings = { [weak self] in self?.showPreferences() }
         let status = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         item = status
