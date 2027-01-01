@@ -119,7 +119,7 @@ final class Workspace: ObservableObject {
             guard let event, let context else { return OSStatus(eventNotHandledErr) }
             var key = EventHotKeyID()
             let status = GetEventParameter(event, EventParamName(kEventParamDirectObject),
-                EventParamType(typeEventHotKeyID), nil, UInt32(MemoryLayout<EventHotKeyID>.size), nil, &key)
+                EventParamType(typeEventHotKeyID), nil, MemoryLayout<EventHotKeyID>.size, nil, &key)
             guard status == noErr, key.signature == 0x5477446C else { return OSStatus(eventNotHandledErr) }
             let desk = Unmanaged<Workspace>.fromOpaque(context).takeUnretainedValue()
             let number = Int(key.id)

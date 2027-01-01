@@ -170,11 +170,28 @@ final class MenuBarController: NSObject, NSApplicationDelegate {
     private let awake = KeepAwake()
     private lazy var desk = Workspace(controls, awake)
     private let panel = NSPopover()
+    private var preferences: NSWindow?
+
+    private func showPreferences() {
+        panel.performClose(nil)
+        if preferences == nil {
+            let view = Preferences(desk: desk, controls: controls, audio: controls.audio)
+            let window = NSWindow(contentViewController: NSHostingController(rootView: view))
+            window.styleMask = [.titled, .closable, .miniaturizable]
+            window.title = "TwinDial"
+            window.isReleasedWhenClosed = false
+            window.center()
+            preferences = window
+        }
+        desk.refreshInputs()
+        NSApp.activate()
+        preferences?.makeKeyAndOrderFront(nil)
+    }
     private var item: NSStatusItem?
     private var observation: AnyCancellable?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        _ = desk
+        desk.settings = { [weak self] in self?.showPreferences() }
         let status = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         item = status
         guard let button = status.button else { return }
@@ -182,7 +199,7 @@ final class MenuBarController: NSObject, NSApplicationDelegate {
         button.action = #selector(clicked(_:))
         button.sendAction(on: [.leftMouseUp, .rightMouseUp])
         panel.behavior = .transient
-        panel.contentViewController = NSHostingController(rootView: Popover(awake: awake, controls: controls, audio: controls.audio))
+        panel.contentViewController = NSHostingController(rootView: Popover(awake: awake, controls: controls, desk: desk, audio: controls.audio))
         observation = awake.$interval.sink { [weak button] interval in
             let active = interval != nil
             button?.image = active
